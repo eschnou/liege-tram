@@ -9,6 +9,7 @@ import type { CityLife } from '../../core/life/index.ts';
 import type { Simulation } from '../../core/sim/index.ts';
 import type { TrackPath } from '../../core/track/index.ts';
 import type { GroundModel } from '../../world/ground.ts';
+import type { SurfaceMap } from '../../world/surface.ts';
 import type { WorldData } from '../../world/schema.ts';
 import type { RenderContext } from '../context.ts';
 import type { createSkyEnvironment } from '../env/index.ts';
@@ -31,6 +32,8 @@ export interface WorldBuildContext {
   sim: Simulation;
   /** Road traffic and pedestrians (src/core/life), already registered with `sim`. Absent when city life is disabled. */
   life?: CityLife;
+  /** Finished-surface map near the route (raised pavements): finished surface = ground.heightAt + surface.offsetAt. */
+  surface?: SurfaceMap;
 }
 
 export interface WorldFrame {

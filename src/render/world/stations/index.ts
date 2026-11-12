@@ -19,6 +19,7 @@ import {
   ATLAS_H, ATLAS_W, atlasRects, atlasTexture, createDisplayCanvas, fallbackLine, makeGlass, makePaving, makeTactile, paintAtlas, rng,
   type DisplayPainter, type LineInfo, type PavingKind,
 } from './textures.ts';
+import { finishedGround } from '../../../world/surface.ts';
 
 interface Character {
   note: string;
@@ -96,6 +97,8 @@ interface StationRec {
 }
 
 const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<WorldPart> => {
+  // ramps, outer walls and off-platform equipment meet the finished surface (raised pavements: + DIM.kerb)
+  build = { ...build, ground: finishedGround(build.ground, build.surface) };
   const { ctx, world, tracks, ground, sky, sim } = build;
   const quest = ctx.quality.tier === 'quest';
   const aniso = quest ? 2 : Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy());

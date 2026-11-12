@@ -12,6 +12,8 @@
  */
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
+import { SURFACE, SURFACE_HEADER_BYTES, SURFACE_MAGIC } from '../../src/world/surface.ts';
 import { ShapeUtils, Vector2 } from 'three';
 import type { RoadData, WorldData } from '../../src/world/schema.ts';
 import {
@@ -871,10 +873,104 @@ const BPC = CHUNK / BLOCK;
 interface ChunkOut {
   meta: ChunkMeta;
   bufs: Record<LodName, { v: Uint8Array; i: Uint32Array; f: Uint8Array }>;
+  /** Surface raster of the chunk (RCELL cells, RN x RN), 0 = not covered. */
+  raster: Uint8Array;
 }
 const chunkOuts: ChunkOut[] = [];
 const statsAll: Record<string, number> = { pieces: 0, kerbSegments: 0, quaySegments: 0 };
 const pick = <X extends { box: BBox }>(list: X[], box: BBox, m = 0) => list.filter((x) => bboxHit(x.box, box, m));
+
+// ───────────────────────── surface raster (public/data/surface.bin, see src/world/surface.ts) ─────────────────────────
+const RCELL = 0.5;
+const RN = CHUNK / RCELL;
+const SURF_TILE = 64;
+const SURF_BAND = 150;
+function surfaceCode(cls: number, raised: boolean): number {
+  let c: number;
+  switch (cls) {
+    case CLS.asphalt: case CLS.roadSetts: case CLS.roadPavers: case CLS.roadConcrete: case CLS.gutter: case CLS.paint: c = SURFACE.carriageway; break;
+    case CLS.pavement: c = SURFACE.pavement; break;
+    case CLS.kerbTop: c = raised ? SURFACE.pavement : SURFACE.track; break;
+    case CLS.cycle: c = SURFACE.cycle; break;
+    case CLS.trackBase: case CLS.resGrass: case CLS.resConcrete: case CLS.resSetts: c = SURFACE.track; break;
+    case CLS.lawn: case CLS.forest: case CLS.pitch: c = SURFACE.green; break;
+    case CLS.parking: c = SURFACE.parking; break;
+    case CLS.bg: case CLS.ballast: c = SURFACE.background; break;
+    default: c = SURFACE.pedestrian; // footways, plazas, pedestrian streets, paths, steps, gravel, dirt
+  }
+  return c | (raised ? 0x80 : 0);
+}
+/** Even-odd scanline fill of polygons (with holes) into an RN x RN raster at cell centres. */
+function fillPoly(r: Uint8Array, rings: Ring[], value: number, cx0: number, cz0: number): void {
+  let minZ = Infinity, maxZ = -Infinity;
+  for (const ring of rings) for (const p of ring) { if (p[1] < minZ) minZ = p[1]; if (p[1] > maxZ) maxZ = p[1]; }
+  const j0 = Math.max(0, Math.ceil((minZ - cz0) / RCELL - 0.5)), j1 = Math.min(RN - 1, Math.floor((maxZ - cz0) / RCELL - 0.5));
+  const xs: number[] = [];
+  for (let j = j0; j <= j1; j++) {
+    const z = cz0 + (j + 0.5) * RCELL;
+    xs.length = 0;
+    for (const ring of rings) for (let i = 0, n = ring.length; i < n; i++) {
+      const a = ring[i], b = ring[(i + 1) % n];
+      if ((a[1] > z) !== (b[1] > z)) xs.push(a[0] + ((z - a[1]) * (b[0] - a[0])) / (b[1] - a[1]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[k] - cx0) / RCELL - 0.5)), i1 = Math.min(RN - 1, Math.floor((xs[k + 1] - cx0) / RCELL - 0.5));
+      for (let i = i0; i <= i1; i++) r[j * RN + i] = value;
+    }
+  }
+}
+function rasterize(pieces: Piece[], waterIdx: number[], cx0: number, cz0: number): Uint8Array {
+  const r = new Uint8Array(RN * RN);
+  for (const k of waterIdx) for (const poly of waterPolys[k]) fillPoly(r, poly, SURFACE.water, cx0, cz0);
+  for (const p of pieces) {
+    const v = surfaceCode(p.cls, p.raised);
+    for (const poly of p.m) fillPoly(r, poly, v, cx0, cz0);
+  }
+  return r;
+}
+function writeSurface(): void {
+  const tilesX = Math.ceil((BCOLS * BLOCK) / (SURF_TILE * RCELL)), tilesZ = Math.ceil((BROWS * BLOCK) / (SURF_TILE * RCELL));
+  const T = SURF_TILE, TS = T * RCELL;
+  const index = new Int32Array(tilesX * tilesZ).fill(-1);
+  const tiles: Uint8Array[] = [];
+  const byChunk = new Map<string, Uint8Array>();
+  for (const c of chunkOuts) byChunk.set(`${c.meta.x0},${c.meta.z0}`, c.raster);
+  for (let tj = 0; tj < tilesZ; tj++)
+    for (let ti = 0; ti < tilesX; ti++) {
+      const x = BX0 + (ti + 0.5) * TS, z = BZ0 + (tj + 0.5) * TS;
+      if (trackDist(x, z, SURF_BAND + 30) > SURF_BAND + TS * 0.71) continue;
+      const tile = new Uint8Array(T * T);
+      let any = false;
+      for (let j = 0; j < T; j++)
+        for (let i = 0; i < T; i++) {
+          const gx = ti * T + i, gz = tj * T + j; // global cell
+          const ci = Math.floor((gx * RCELL) / CHUNK), cj = Math.floor((gz * RCELL) / CHUNK);
+          const r = byChunk.get(`${BX0 + ci * CHUNK},${BZ0 + cj * CHUNK}`);
+          if (!r) continue;
+          const v = r[(gz - (cj * CHUNK) / RCELL) * RN + (gx - (ci * CHUNK) / RCELL)];
+          if (v) { tile[j * T + i] = v; any = true; }
+        }
+      if (!any) continue;
+      index[tj * tilesX + ti] = tiles.length;
+      tiles.push(tile);
+    }
+  const head = new ArrayBuffer(SURFACE_HEADER_BYTES);
+  const dv = new DataView(head);
+  dv.setUint32(0, SURFACE_MAGIC, true);
+  dv.setUint32(4, 1, true);
+  dv.setFloat64(8, BX0, true);
+  dv.setFloat64(16, BZ0, true);
+  dv.setFloat64(24, RCELL, true);
+  dv.setUint32(32, T, true);
+  dv.setUint32(36, tilesX, true);
+  dv.setUint32(40, tilesZ, true);
+  dv.setUint32(44, tiles.length, true);
+  const raw = Buffer.concat([Buffer.from(head), Buffer.from(index.buffer), ...tiles.map((t) => Buffer.from(t.buffer))]);
+  const gz = gzipSync(raw, { level: 9 });
+  writeFileSync('public/data/surface.bin', gz);
+  lap(`wrote public/data/surface.bin: ${tiles.length} tiles of ${T}² × ${RCELL} m, ${(raw.length / 1e6).toFixed(1)} MB raw, ${(gz.length / 1e6).toFixed(2)} MB gzip`);
+}
 
 let chunkSeq = -1;
 for (let cj = 0; cj < CROWS && (WORKER || ONLY); cj++) {
@@ -1122,7 +1218,8 @@ for (let cj = 0; cj < CROWS && (WORKER || ONLY); cj++) {
     };
 
     mark('final');
-    const out: ChunkOut = { meta: { x0: cx0, z0: cz0, lod: {} as ChunkMeta['lod'] }, bufs: {} as ChunkOut['bufs'] };
+    const raster = rasterize(finalByLod.high, waterIdx, cx0, cz0);
+    const out: ChunkOut = { meta: { x0: cx0, z0: cz0, lod: {} as ChunkMeta['lod'] }, bufs: {} as ChunkOut['bufs'], raster };
     for (const lodName of Object.keys(LODS) as LodName[]) {
       const lod = LODS[lodName];
       const vb: number[] = []; // packed later
@@ -1368,6 +1465,7 @@ if (WORKER) {
       sizes[lodName] = [b.v.byteLength, ib.byteLength, b.f.byteLength];
       bufs.push(b.v, ib, b.f);
     }
+    bufs.push(c.raster);
     index.push({ meta: c.meta, sizes });
   }
   const total = bufs.reduce((s, b) => s + b.byteLength, 0);
@@ -1393,7 +1491,7 @@ if (!ONLY) {
         const v = take(nv), ib = take(ni), f = take(nf);
         bufs[lodName] = { v, i: new Uint32Array(ib.buffer, 0, ni / 4), f };
       }
-      chunkOuts.push({ meta: e.meta, bufs });
+      chunkOuts.push({ meta: e.meta, bufs, raster: take(RN * RN) });
     }
     for (const [key, val] of Object.entries(pj.stats)) statsAll[key] = (statsAll[key] ?? 0) + val;
     for (const ext of ['json', 'bin']) if (existsSync(`${partFile(k)}.${ext}`)) unlinkSync(`${partFile(k)}.${ext}`);
@@ -1447,4 +1545,5 @@ for (const p of parts) {
 meta.stats = { ...statsAll, chunks: chunkOuts.length, trianglesHigh: triHigh, trianglesQuest: triQuest, bytes: off, clipFailures: clipFailures(), seconds: Math.round((performance.now() - t0) / 1000) };
 writeFileSync('public/data/ground.bin', bin);
 writeFileSync('public/data/ground.json', JSON.stringify(meta));
+writeSurface();
 lap(`wrote public/data/ground.bin (${(off / 1e6).toFixed(1)} MB), ${chunkOuts.length} chunks, ${triHigh} triangles high, ${triQuest} quest; clip failures ${clipFailures()}`);

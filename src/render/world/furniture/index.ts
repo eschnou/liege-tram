@@ -20,6 +20,7 @@ import { createFlagMaterial, createGlassMaterial, createMainMaterial, createUnif
 import * as M from './models.ts';
 import { buildSpatial, hash2, orient, planLamps, yawToward, type Placed } from './placement.ts';
 import { createSignalView } from './signals.ts';
+import { finishedGround } from '../../../world/surface.ts';
 
 const SKIP = new Set<FurnitureData['kind']>(['shelter', 'ticketMachine', 'tramSignal', 'catenaryPole', 'streetLamp']);
 const TILE = 200;
@@ -38,6 +39,8 @@ interface Tile {
 }
 
 const factory: WorldPartFactory = (build: WorldBuildContext): WorldPart => {
+  // stand everything on the finished surface (raised pavements are DIM.kerb above ground.heightAt)
+  build = { ...build, ground: finishedGround(build.ground, build.surface) };
   const { ctx, world, ground, tracks, sky, sim } = build;
   const quest = ctx.quality.tier === 'quest';
   const group = new Group();

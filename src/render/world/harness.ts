@@ -22,6 +22,8 @@
  *   ?parts=a,b          parts to build (default: every part on disk except 'massing')
  *   ?massing=1          add the plain context part (buildings, ground, track/road lines); automatic when no part exists
  *   ?tram=0             hide the tram models      ?ai=0   hide the AI trams       ?fov=<deg>
+ *   ?life=0             no city life (road traffic, pedestrians: `createCityLife`, budgets scaled by quality.density)
+ * AI trams are drawn by the 'life' part when it is built (cheap models otherwise drawn here as before).
  *   ?depth=standard|reversed   depth-buffer strategy (default standard, see below)   ?depthtest=1  run the layering test
  * `window.world` exposes the same as functions plus `whenReady()`, `stats()` and the live objects; screenshots:
  *   node tools/shot.mjs "dev/world.html?massing=1&view=aerial&s=300" shots/world/x.png --wait=8000 \
@@ -61,10 +63,12 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { EnvState, TramState, Vec3, WeatherKind } from '../../core/contracts.ts';
 import { Environment } from '../../core/env/index.ts';
 import { EventBus } from '../../core/events.ts';
+import { createCityLife, type CityLife } from '../../core/life/index.ts';
 import { Simulation, type SimTram } from '../../core/sim/index.ts';
 import type { TrackPath } from '../../core/track/index.ts';
 import { createGroundSampler, type GroundModel } from '../../world/ground.ts';
 import { loadWorld } from '../../world/load.ts';
+import { loadSurface } from '../../world/surface.ts';
 import type { WorldData } from '../../world/schema.ts';
 import { qualityFromUrl, type RenderContext } from '../context.ts';
 import { createSkyEnvironment, type SkyEnvironment } from '../env/index.ts';
@@ -166,7 +170,7 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   });
 
   // ───────────── data, tracks, ground, environment, simulation ─────────────
-  const { world: data, terrain } = await loadWorld('/data/');
+  const [{ world: data, terrain }, surface] = await Promise.all([loadWorld('/data/'), loadSurface('/data/')]);
   const envBus = new EventBus();
   const env = new Environment({
     bus: envBus,
@@ -196,16 +200,6 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   if (showTrams) {
     models.player = createTramModel(sim.spec, quality, { variant: 'full', trackYaw: (s) => playerTrack.yawAt(s) });
     scene.add(models.player.root);
-    if (params.get('ai') !== '0') {
-      for (const t of sim.trams) {
-        if (t.role !== 'ai') continue;
-        const tr = sim.tracks.get(t.trackId)!;
-        const m = createTramModel(sim.spec, quality, { variant: 'cheap', trackYaw: (s) => tr.yawAt(s) });
-        m.root.visible = false;
-        scene.add(m.root);
-        models.ai.set(t.id, m);
-      }
-    }
   }
   const tramLength = sim.spec.moduleLengths.reduce((a, b) => a + b, 0);
 
@@ -225,8 +219,15 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   }
   if (params.has('s')) teleport(num('s', 0), num('v', 8), params.get('hold') === '1');
 
+  // ───────────── city life (road traffic + pedestrians), registered with the simulation ─────────────
+  let life: CityLife | undefined;
+  if (params.get('life') !== '0') {
+    const d = quality.density;
+    life = createCityLife(data, sim, { maxVehicles: Math.round(130 * d), maxPedestrians: Math.round(240 * d) });
+  }
+
   // ───────────── world parts ─────────────
-  const build: WorldBuildContext = { ctx, world: data, tracks, ground, sky, sim };
+  const build: WorldBuildContext = { ctx, world: data, tracks, ground, sky, sim, life, surface };
   let names = params.has('parts') ? params.get('parts')!.split(',').filter(Boolean) : opts.parts;
   const massing = params.get('massing') === '1';
   const wantsMassing = massing || (names === undefined && availableParts().filter((n) => n !== 'massing').length === 0 && !opts.extraParts?.length);
@@ -237,6 +238,18 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   (opts.extraParts ?? []).forEach((f, i) => (extra[f.name && f.name !== 'default' ? f.name : `extra${i}`] = f));
   const world = await createWorld(build, { parts: names, extraParts: extra });
   scene.add(world.group);
+  // AI trams: drawn by the 'life' part when it runs, else cheap models here
+  const lifeDrawsTrams = world.parts.some((p) => p.name === 'life' && p.status === 'ok');
+  if (showTrams && !lifeDrawsTrams && params.get('ai') !== '0') {
+    for (const t of sim.trams) {
+      if (t.role !== 'ai') continue;
+      const tr = sim.tracks.get(t.trackId)!;
+      const m = createTramModel(sim.spec, quality, { variant: 'cheap', trackYaw: (s) => tr.yawAt(s) });
+      m.root.visible = false;
+      scene.add(m.root);
+      models.ai.set(t.id, m);
+    }
+  }
 
   // ───────────── views ─────────────
   let viewName: ViewName = VIEWS.includes(params.get('view') as ViewName) ? (params.get('view') as ViewName) : 'chase';
@@ -465,6 +478,7 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   const sandbox: WorldSandbox = { renderer, scene, camera, quality, world, sim, sky, env, ground, tracks, data, controls, models, view };
   Object.assign(api, {
     ...sandbox,
+    life,
     parts: world.parts,
     views: VIEWS,
     view,

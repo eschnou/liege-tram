@@ -20,6 +20,7 @@ import { InstanceSet } from './lod.ts';
 import { createMidCrown, MID_PARS, MID_BEGIN, MID_BEGIN_NORMAL, midInstanceData } from './midcrown.ts';
 import { createImpostors } from './impostor.ts';
 import { createPlanting } from './planting.ts';
+import { finishedGround } from '../../../world/surface.ts';
 
 interface Bands {
   nearOut: [number, number];
@@ -29,6 +30,8 @@ interface Bands {
 }
 
 const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<WorldPart> => {
+  // stand everything on the finished surface (raised pavements are DIM.kerb above ground.heightAt)
+  build = { ...build, ground: finishedGround(build.ground, build.surface) };
   const t0 = performance.now();
   const { ctx, sky } = build;
   const q = ctx.quality;
@@ -73,7 +76,10 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   // Alpha-to-coverage gives the softest foliage edges, but it leaves fractional alpha in the framebuffer: with the
   // current premultiplied `alpha: true` canvas the page background shows through as sparkles. Opt-in until the
   // renderer is created with `alpha: false` (or the canvas sits on an opaque background).
-  const a2c = !lowTier && typeof location !== 'undefined' && new URLSearchParams(location.search).get('a2c') === '1';
+  // On when the renderer has an opaque drawing buffer (the app creates it with `alpha: false`); `?a2c=0|1` overrides.
+  const a2cParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('a2c') : null;
+  const opaqueCanvas = build.ctx.renderer.getContext().getContextAttributes()?.alpha === false;
+  const a2c = !lowTier && (a2cParam === '1' || (a2cParam !== '0' && opaqueCanvas));
   const shadows = q.shadows;
 
   // ───── near: one InstancedMesh per archetype × variant ─────

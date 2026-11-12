@@ -27,7 +27,7 @@
  * bilinear terrain lookup. ~0.5-1.5 us per call near the tracks, ~0.1 us far away; no allocation per call.
  */
 import type { ITrackPath, Vec3 } from '../core/contracts.ts';
-import type { WorldData } from './schema.ts';
+import type { AreaData, WorldData } from './schema.ts';
 
 /** What the world parts need. */
 export interface GroundSampler {
@@ -75,13 +75,14 @@ function pitCap(d: number): number {
 }
 
 export function createGroundSampler(
-  world: Pick<WorldData, 'terrain'>,
-  terrain: Float32Array,
+  world: Pick<WorldData, 'terrain'> & Partial<Pick<WorldData, 'areas' | 'meta'>>,
+  terrainIn: Float32Array,
   tracks: Iterable<ITrackPath> | ReadonlyMap<string, ITrackPath>,
 ): GroundModel {
   const T = world.terrain;
   const { cols, rows, originX, originZ, cellSize } = T;
-  if (terrain.length < cols * rows) throw new Error(`createGroundSampler: terrain has ${terrain.length} samples, need ${cols * rows}`);
+  if (terrainIn.length < cols * rows) throw new Error(`createGroundSampler: terrain has ${terrainIn.length} samples, need ${cols * rows}`);
+  const terrain = world.areas ? fillBanks(world.terrain, terrainIn, world.areas, world.meta?.bbox) : terrainIn;
 
   // ───────── terrain ─────────
   const invCell = 1 / cellSize;
@@ -340,4 +341,89 @@ function finish(
       return out;
     },
   };
+}
+
+/**
+ * Quay / bank fill (added by the ground part author, see its report): the 20 m DTM smears the drop of the Meuse quays
+ * (street ~ -1.5 m, water ~ -4.6 m) over a whole grid cell, so quay streets near the water sloped down to the river.
+ * Grid nodes within BANK m of the edge of a large water body (on either side; nodes under the water are hidden by
+ * the water surface and its quay walls) are raised to the local land level: the median of the land nodes 30-90 m
+ * from the water. Never lowers anything; edges lying on the data bbox (clipped polygons) are ignored.
+ * Pure function of the inputs; returns a new array (or the input when nothing applies).
+ */
+const BANK = 26;
+function fillBanks(T: WorldData['terrain'], terrain: Float32Array, areas: AreaData[], bbox?: { minX: number; minZ: number; maxX: number; maxZ: number }): Float32Array {
+  const { cols, rows, originX, originZ, cellSize } = T;
+  const area = (r: [number, number][]) => {
+    let a = 0;
+    for (let i = 0; i < r.length; i++) {
+      const p = r[i], q = r[(i + 1) % r.length];
+      a += p[0] * q[1] - q[0] * p[1];
+    }
+    return Math.abs(a / 2);
+  };
+  const water = areas.filter((a) => a.kind === 'water' && area(a.polygon as [number, number][]) > 5000);
+  if (!water.length) return terrain;
+  const onBox = (x: number, z: number) =>
+    !!bbox && (Math.abs(x - bbox.minX) < 0.5 || Math.abs(x - bbox.maxX) < 0.5 || Math.abs(z - bbox.minZ) < 0.5 || Math.abs(z - bbox.maxZ) < 0.5);
+  const out = new Float32Array(terrain);
+  // per node: signed distance class (inside water?) and distance to the nearest real edge, for nodes near water
+  const n = cols * rows;
+  const dist = new Float32Array(n).fill(Infinity);
+  const wet = new Uint8Array(n);
+  for (const a of water) {
+    const rings = [a.polygon, ...(a.holes ?? [])] as [number, number][][];
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (const p of a.polygon) {
+      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]);
+    }
+    const i0 = Math.max(0, Math.floor((minX - 100 - originX) / cellSize)), i1 = Math.min(cols - 1, Math.ceil((maxX + 100 - originX) / cellSize));
+    const j0 = Math.max(0, Math.floor((minZ - 100 - originZ) / cellSize)), j1 = Math.min(rows - 1, Math.ceil((maxZ + 100 - originZ) / cellSize));
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const x = originX + i * cellSize, z = originZ + j * cellSize;
+        if (bbox && (x < bbox.minX + 1 || x > bbox.maxX - 1 || z < bbox.minZ + 1 || z > bbox.maxZ - 1)) continue;
+        let inside = false;
+        let best = Infinity;
+        for (let r = 0; r < rings.length; r++) {
+          const ring = rings[r];
+          let c = false;
+          for (let k = 0, m = ring.length - 1; k < ring.length; m = k++) {
+            const p = ring[k], q = ring[m];
+            if (p[1] > z !== q[1] > z && x < ((q[0] - p[0]) * (z - p[1])) / (q[1] - p[1]) + p[0]) c = !c;
+            if (onBox(p[0], p[1]) && onBox(q[0], q[1])) continue;
+            const dx = q[0] - p[0], dz = q[1] - p[1];
+            const L2 = dx * dx + dz * dz || 1e-9;
+            let t = ((x - p[0]) * dx + (z - p[1]) * dz) / L2;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const ex = x - p[0] - dx * t, ez = z - p[1] - dz * t;
+            best = Math.min(best, ex * ex + ez * ez);
+          }
+          if (r === 0) inside = c;
+          else if (c) inside = false;
+        }
+        const k = j * cols + i;
+        if (inside) wet[k] = 1;
+        dist[k] = Math.min(dist[k], Math.sqrt(best));
+      }
+  }
+  const R = Math.ceil(90 / cellSize);
+  const land: number[] = [];
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i;
+      if (!(dist[k] < BANK)) continue;
+      land.length = 0;
+      for (let jj = Math.max(0, j - R); jj <= Math.min(rows - 1, j + R); jj++)
+        for (let ii = Math.max(0, i - R); ii <= Math.min(cols - 1, i + R); ii++) {
+          const q = jj * cols + ii;
+          if (wet[q] || !(dist[q] >= 30 && dist[q] <= 90)) continue;
+          land.push(terrain[q]);
+        }
+      if (land.length < 3) continue;
+      land.sort((p, q) => p - q);
+      const level = land[land.length >> 1];
+      if (out[k] < level) out[k] = level;
+    }
+  return out;
 }
