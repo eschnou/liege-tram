@@ -110,6 +110,9 @@ export class TramDriver {
   private master = 0;
   private bellUntil = -1;
   private emergencyLatch = false;
+  private signalIgnoreUntil = -1;
+  private obstacleIgnoreUntil = -1;
+  private forceLeave = false;
   private wiperOn = 0;
   private atBuffer = false;
   private panTimer = 0;
@@ -145,6 +148,9 @@ export class TramDriver {
     this.master = 0;
     this.bellUntil = -1;
     this.emergencyLatch = false;
+    this.signalIgnoreUntil = -1;
+    this.obstacleIgnoreUntil = -1;
+    this.forceLeave = false;
     this.atBuffer = false;
     this.openTime = 0;
     this.dwellStep = 'release';
@@ -162,6 +168,7 @@ export class TramDriver {
 
   /** Report an obstacle: gap (m, nose to the obstacle's rear) and its speed along the track (m/s). One update only. */
   obstacleAhead(distance: number, speed: number): void {
+    if (this.clock < this.obstacleIgnoreUntil && distance > 4) return;
     if (distance < this.obsGap) {
       this.obsGap = distance;
       this.obsSpeed = speed;
@@ -179,6 +186,23 @@ export class TramDriver {
     if (near < this.pedNear) {
       this.pedNear = near;
       this.pedFar = far;
+    }
+  }
+
+  /**
+   * Supervisor override for an AI tram that has not moved for far too long (see `Simulation`): drops latched emergency
+   * braking, ends a start-up wait, closes the doors at a stop regardless of the gate, and ignores a red tram signal and
+   * reported obstacles (not trams: see `Simulation.watchdog`) for 20 s. Bounded by construction: it only acts once per call and expires by itself.
+   */
+  unstick(): void {
+    this.emergencyLatch = false;
+    this.controls.emergency = false;
+    this.controls.horn = false;
+    if (this.phase === 'startup') this.afterStartup();
+    else if (this.phase === 'dwell') this.forceLeave = true;
+    else {
+      this.signalIgnoreUntil = this.clock + 20;
+      this.obstacleIgnoreUntil = this.clock + 20;
     }
   }
 
@@ -284,6 +308,7 @@ export class TramDriver {
   private beginDwell(): void {
     this.phase = 'dwell';
     this.dwellStep = 'release';
+    this.forceLeave = false;
     this.openTime = 0;
     this.timer = 0;
     this.reason = 'dwell';
@@ -328,7 +353,7 @@ export class TramDriver {
       case 'open':
         c.doorRelease = stop.side;
         this.openTime += dt;
-        if (this.openTime >= this.minDwell && this.mayDepart) this.dwellStep = 'closing';
+        if (this.openTime >= this.minDwell && (this.mayDepart || this.forceLeave)) this.dwellStep = 'closing';
         break;
       case 'closing':
         c.doorRelease = 'none';
@@ -441,7 +466,7 @@ export class TramDriver {
     if (this.stopIdx >= this.stops.length || endS - s < 300) this.stopFollow(endS - s, v, aD, this.runOut && this.stopIdx >= this.stops.length ? 'buffer' : 'end');
 
     // tram signal
-    if (this.sigDist < Infinity && this.sigAspect !== 'proceed') {
+    if (this.sigDist < Infinity && this.sigAspect !== 'proceed' && this.clock >= this.signalIgnoreUntil) {
       const d = this.sigDist - SIGNAL_STANDOFF;
       const needed = d > 0.1 ? (v * v) / (2 * d) : Infinity;
       if (this.sigAspect === 'stop' || needed <= 1.1 * aD) this.stopFollow(d, v, aD, 'signal');

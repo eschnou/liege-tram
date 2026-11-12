@@ -310,10 +310,19 @@ describe('HUD view and timetable', () => {
     expect(Math.abs(v.scheduleDeviation)).toBeLessThan(40);
   });
 
-  it('schedule deviation grows when the tram is held back', () => {
+  it('schedule deviation grows when the tram is held back, but waiting at the service start does not make the run late', () => {
     const r = setup();
+    // standing at the first stop: the clock is anchored to the first departure, nothing to be late for
     r.manual(120, manualControls({ master: -0.2 }));
-    expect(r.line.view.scheduleDeviation).toBeGreaterThan(60);
+    expect(r.line.view.scheduleDeviation).toBe(0);
+    expect(r.line.view.departIn).toBeCloseTo(0, 6);
+    // once under way, being held back makes it late
+    const r2 = setup();
+    r2.auto(120, () => r2.tram.state.s > 260 && r2.tram.state.v > 5);
+    expect(r2.tram.state.s).toBeGreaterThan(260);
+    r2.manual(120, manualControls({ master: -0.2 }));
+    expect(r2.line.view.scheduleDeviation).toBeGreaterThan(60);
+    expect(r2.line.view.punctual).toBe(false);
   });
 
   it('timetable: realistic, strictly increasing run times', () => {

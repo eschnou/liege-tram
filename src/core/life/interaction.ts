@@ -16,6 +16,10 @@ import type { Vehicle } from '../traffic/vehicle.ts';
 
 /** Seconds a vehicle may hold a standing tram (nobody able to resolve it) before it is removed. A staged incident lasts ~30 s. */
 const EVICT_AFTER = 30;
+/** Seconds a pedestrian or a track rider may hold a standing tram before it is made to step aside / leave the track bed. */
+const CLEAR_AFTER = 10;
+/** Obstacle scans older than this (s) are ignored by `feed`. */
+const STALE_SCAN = 0.5;
 import type { TrackNearest } from '../track/path.ts';
 
 export interface TrackRider {
@@ -122,6 +126,8 @@ export class TramInteraction {
       if (o === undefined || !o.valid) continue;
       const t = sim.trams[i];
       if (t.hidden) continue;
+      // A scan older than this is stale (the agent tick did not run, e.g. after a failure): never hold a driver on it.
+      if (sim.time - o.t > STALE_SCAN) continue;
       const gap = o.rear + o.speed * (sim.time - o.t) - t.tram.state.s;
       t.driver.obstacleAhead(gap, o.speed);
     }
@@ -155,23 +161,39 @@ export class TramInteraction {
         this.heldBy.push(0);
         this.heldFor.push(0);
       }
-      if (o === undefined || !o.valid || o.who !== 1 || Math.abs(tv.v) > 0.3 || o.speed > 0.3) {
+      if (o === undefined || !o.valid || o.who === 0 || Math.abs(tv.v) > 0.3 || o.speed > 0.3) {
         this.heldBy[tv.index] = 0;
         this.heldFor[tv.index] = 0;
         continue;
       }
-      if (this.heldBy[tv.index] !== o.whoId) {
-        this.heldBy[tv.index] = o.whoId;
+      const key = o.who * 10_000_000 + o.whoId;
+      if (this.heldBy[tv.index] !== key) {
+        this.heldBy[tv.index] = key;
         this.heldFor[tv.index] = 0;
         continue;
       }
       this.heldFor[tv.index] += dt;
-      if (this.heldFor[tv.index] < EVICT_AFTER) continue;
-      const v = this.traffic.getVehicle(o.whoId);
-      this.heldBy[tv.index] = 0;
-      this.heldFor[tv.index] = 0;
-      if (v === null || (v.incident !== Incident.None && v.hold > this.sim.time)) continue;
-      this.traffic.evict(v);
+      if (o.who === 1) {
+        if (this.heldFor[tv.index] < EVICT_AFTER) continue;
+        const v = this.traffic.getVehicle(o.whoId);
+        this.heldBy[tv.index] = 0;
+        this.heldFor[tv.index] = 0;
+        if (v === null || (v.incident !== Incident.None && v.hold > this.sim.time)) continue;
+        this.traffic.evict(v);
+      } else if (this.heldFor[tv.index] >= CLEAR_AFTER) {
+        // A pedestrian or a rider standing in the way of a standing tram never gets out of its way by itself (people only
+        // react to a MOVING tram): a tram would then wait for ever. The driver rings, the person steps aside.
+        this.heldFor[tv.index] = 0;
+        if (o.who === 2) {
+          const p = this.peds.active.find((q) => q.id === o.whoId);
+          if (p === undefined || p.evading) continue;
+          const path = this.tracks.tracks[tv.trackIdx].path;
+          const h = path.nearest(p.x, p.z, tv.s + 5, 40, this.out);
+          this.makeEvade(p, path, h.s, h.lateral, true);
+        } else {
+          for (const r of this.riders) if (r.id === o.whoId) r.leaving = true;
+        }
+      }
     }
   }
 

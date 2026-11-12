@@ -24,7 +24,7 @@ function runFor(sim: Simulation, seconds: number, until?: () => boolean): void {
 }
 
 describe('construction and accessors', () => {
-  it('builds tracks, the player at the first station and AI trams on main-in and ahead on main-out', () => {
+  it('builds tracks, the player at the first station and AI trams on main-in only by default', () => {
     const sim = new Simulation(world);
     expect([...sim.tracks.keys()]).toEqual(['main-out', 'main-in']);
     expect(sim.player.state.trackId).toBe('main-out');
@@ -32,7 +32,10 @@ describe('construction and accessors', () => {
     expect(sim.line.view.nextStop.name).toBe('Gare');
     expect(sim.trams[0].role).toBe('player');
     expect(sim.trams.filter((t) => t.role === 'ai' && t.trackId === 'main-in')).toHaveLength(2);
-    expect(sim.trams.filter((t) => t.role === 'ai' && t.trackId === 'main-out')).toHaveLength(1);
+    expect(sim.trams.filter((t) => t.role === 'ai' && t.trackId === 'main-out')).toHaveLength(0);
+    // the `ahead` / `behind` options still work
+    const withAhead = new Simulation(world, { ai: { ahead: 1, behind: 1 } });
+    expect(withAhead.trams.filter((t) => t.role === 'ai' && t.trackId === 'main-out')).toHaveLength(2);
     expect(sim.signals.junctions.length).toBeGreaterThan(0);
     expect(sim.mode).toBe('drive');
     expect(sim.env.state.timeOfDay).toBe(12);
@@ -304,5 +307,229 @@ describe('AI traffic', () => {
     const ai = sim.trams[1];
     expect(sim.player.state.s).toBeLessThanOrEqual(ai.tram.state.s - ai.length + 0.001);
     expect(sim.line.score.rules).toBeLessThan(0);
+  });
+});
+
+describe('AI watchdog: no AI tram waits for ever', () => {
+  const aiOnly = (): Simulation => new Simulation(world, { mode: 'ride', ai: { opposite: 1, ahead: 0, behind: 0 }, seed: 3 });
+
+  it('a passenger exchange / gate that never completes at a stop is overridden after the watchdog delay', () => {
+    const sim = aiOnly();
+    const ai = sim.trams[1];
+    const s0 = ai.tram.state.s;
+    // the gate never opens (what an exchange waiting for a platform that is not simulated would look like)
+    Object.defineProperty(ai.line, 'canDepart', { get: () => false });
+    runFor(sim, 100);
+    expect(Math.abs(ai.tram.state.s - s0)).toBeLessThan(1);
+    expect(sim.watchdogInterventions).toBe(0);
+    runFor(sim, 150 + 80, () => Math.abs(ai.tram.state.s - s0) > 20);
+    expect(Math.abs(ai.tram.state.s - s0)).toBeGreaterThan(20);
+    expect(sim.watchdogInterventions).toBeGreaterThanOrEqual(1);
+    expect(ai.unstuck).toBeGreaterThanOrEqual(1);
+  }, 60000);
+
+  it('a flat battery on a catenary-free section is topped up instead of leaving the tram dead', () => {
+    const sim = aiOnly();
+    const ai = sim.trams[1];
+    const track = sim.tracks.get(ai.trackId)!;
+    let s = -1;
+    for (let x = 40; x < track.length - 40; x += 5) if (!track.hasCatenaryAt(x) && !track.hasCatenaryAt(x - 12) && !track.hasCatenaryAt(x + 12)) { s = x; break; }
+    expect(s).toBeGreaterThan(0); // the fixture has a catenary-free stretch
+    ai.tram.reset(s, false);
+    ai.driver.reset();
+    ai.line.reset();
+    ai.tram.setBattery(0);
+    runFor(sim, 0.5);
+    expect(ai.tram.state.powerSource).toBe('none');
+    runFor(sim, 120, () => ai.tram.state.s - s > 20);
+    expect(sim.watchdogInterventions).toBeGreaterThanOrEqual(1);
+    expect(ai.tram.state.s - s).toBeGreaterThan(20);
+  }, 60000);
+
+  it('a red signal that never clears is ignored after the watchdog delay (bounded wait), then the tram runs on', () => {
+    const sim = aiOnly();
+    const ai = sim.trams[1];
+    const s0 = ai.tram.state.s;
+    ai.driver.reset();
+    // a permanently red signal 60 m past the start for every tram
+    const stopLine = s0 + 60;
+    sim.signals.nextSignal = (_t, s, _h, out) => {
+      if (s > stopLine) return false;
+      out.signalId = 'x';
+      out.crossingId = 'x';
+      out.stopLine = stopLine;
+      out.distance = stopLine - s;
+      out.aspect = 'stop';
+      return true;
+    };
+    runFor(sim, 60 + 120, () => ai.tram.state.s > stopLine - 3 && Math.abs(ai.tram.state.v) < 0.05);
+    runFor(sim, 20);
+    expect(ai.tram.state.s).toBeLessThan(stopLine + 1);
+    runFor(sim, 160, () => ai.tram.state.s > stopLine + 20);
+    expect(ai.tram.state.s).toBeGreaterThan(stopLine + 20);
+  }, 60000);
+
+  it('a failing system is dropped and reported; the trams keep running', () => {
+    const sim = aiOnly();
+    let calls = 0;
+    const bad: SimSystem = {
+      step() {
+        calls++;
+        throw new Error('boom');
+      },
+    };
+    sim.addSystem(bad);
+    const s0 = sim.trams[1].tram.state.s;
+    runFor(sim, 120);
+    expect(calls).toBe(1);
+    expect(sim.systems).not.toContain(bad);
+    expect(sim.systemFailures).toHaveLength(1);
+    expect(sim.time).toBeGreaterThan(119);
+    expect(Math.abs(sim.trams[1].tram.state.s - s0)).toBeGreaterThan(10);
+  }, 60000);
+
+  it('a healthy 20 minutes needs no intervention (the watchdog only catches faults)', () => {
+    const sim = new Simulation(world, { mode: 'ride', ai: { opposite: 2, ahead: 0, behind: 0, turnbackTime: 60 }, seed: 5 });
+    runFor(sim, 1200);
+    expect(sim.watchdogInterventions).toBe(0);
+  }, 120000);
+
+  it('AI trams queue safely behind a player who stops on their track and never ram him', () => {
+    const sim = new Simulation(world, { ai: { opposite: 0, ahead: 0, behind: 1 }, startStation: 2, seed: 2 });
+    let minGap = Infinity;
+    runFor(sim, 600, () => {
+      const ai = sim.trams[1];
+      if (!ai.hidden) minGap = Math.min(minGap, sim.player.state.s - sim.trams[0].length - ai.tram.state.s);
+      return false;
+    });
+    expect(minGap).toBeGreaterThan(5);
+    expect(sim.aiCollisions).toBe(0);
+    expect(sim.trams[1].collisions).toBe(0);
+    // waiting behind a human is traffic, not a fault
+    expect(sim.watchdogInterventions).toBe(0);
+  }, 60000);
+});
+
+describe('schedule fields of the line view', () => {
+  it('over a full autopilot run: arrival / departure countdowns, blockers, upcoming rows and punctuality are consistent', () => {
+    const sim = new Simulation(world, { mode: 'ride', ai: false });
+    const v = sim.line.view;
+    const entries = sim.line.timetable.entries;
+    expect(v.upcomingCount).toBe(entries.length);
+    expect(v.onTimeTolerance).toBe(30);
+    // service start: standing at the first stop, 45 s allowance to depart
+    const arrivals: number[] = [];
+    sim.bus.on('stationArrived', () => arrivals.push(v.scheduleDeviation));
+    runFor(sim, 1);
+    expect(v.atPlatform).toBe(true);
+    expect(v.departIn).toBeGreaterThan(40);
+    expect(v.departIn).toBeLessThan(45);
+    expect(v.departPermitted).toBe(false);
+    expect(['doors', 'exchange', 'minDwell', 'schedule']).toContain(v.departBlocker);
+    const blockers = new Set<string>();
+    let prevCount = v.upcomingCount;
+    let maxAbsDev = 0;
+    let sawPermitted = false;
+    for (let i = 0; i < 120 * 1500 && !v.finished; i++) {
+      sim.fixedStep(STEP);
+      if (v.hasNextStop) {
+        // seconds from now: scheduled minus the service clock
+        expect(v.nextStop.arrivalIn).toBeCloseTo(v.nextStop.scheduledArrival - v.serviceTime, 6);
+        expect(v.upcoming[0].index).toBe(v.nextStop.index);
+        expect(v.upcoming[0].arriveIn).toBeCloseTo(v.nextStop.arrivalIn, 6);
+        for (let k = 1; k < v.upcomingCount; k++) expect(v.upcoming[k].arriveIn).toBeGreaterThan(v.upcoming[k - 1].departIn - 1e-6);
+      }
+      expect(v.upcomingCount).toBeLessThanOrEqual(prevCount);
+      prevCount = v.upcomingCount;
+      if (v.atPlatform) {
+        blockers.add(v.departBlocker);
+        expect(v.departPermitted).toBe(v.departBlocker === 'none');
+        if (v.atStop) {
+          expect(v.departPermitted).toBe(sim.line.canDepart);
+          if (v.departPermitted) {
+            sawPermitted = true;
+            // permitted only once the minimum dwell, exchange and the schedule are satisfied
+            expect(v.minDwellRemaining).toBe(0);
+            if (!v.nextStop.terminus) expect(v.departIn).toBeLessThanOrEqual(1e-6);
+          }
+        }
+      }
+      if (v.atStop) maxAbsDev = Math.max(maxAbsDev, Math.abs(v.scheduleDeviation));
+    }
+    expect(v.finished).toBe(true);
+    expect(v.upcomingCount).toBe(0);
+    expect(sawPermitted).toBe(true);
+    expect(blockers.has('none')).toBe(true);
+    expect(blockers.has('exchange') || blockers.has('minDwell') || blockers.has('schedule')).toBe(true);
+    // the autopilot arrives "a l'heure" (within the tolerance shown) at every stop and scores it as such
+    expect(arrivals).toHaveLength(entries.length);
+    for (const d of arrivals) expect(Math.abs(d)).toBeLessThanOrEqual(v.onTimeTolerance);
+    expect(sim.line.score.punctuality).toBe(3 * (entries.length - 1));
+  }, 120000);
+
+  it('restart at a stop mid-line re-anchors the clock; waiting there does not make the run late', () => {
+    const sim = new Simulation(world, { ai: false, startStation: 'st-2' });
+    let v = sim.line.view;
+    const e = sim.line.timetable.entries;
+    runFor(sim, 1);
+    expect(v.serviceTime).toBeCloseTo(e[2].arrive + 1, 1);
+    expect(v.atPlatform).toBe(true);
+    expect(v.departIn).toBeCloseTo(e[2].depart - e[2].arrive - 1, 1);
+    expect(v.upcomingCount).toBe(e.length - 2);
+    expect(v.upcoming[0].name).toBe('Pont');
+    expect(v.upcoming[0].departIn).toBeCloseTo(v.departIn, 6);
+    // the player stands there for 10 minutes (drive mode, nothing touched): the schedule is held at the departure time
+    runFor(sim, 600);
+    expect(v.departIn).toBeCloseTo(0, 6);
+    expect(v.scheduleDeviation).toBe(0);
+    expect(v.punctual).toBe(true);
+    expect(v.nextStop.arrivalIn).toBeLessThan(1); // next stop = this one, scheduled arrival long passed but nothing is "late"
+    // restart again at the first stop and ride: the autopilot is on time
+    sim.restart('st-0');
+    sim.setMode('ride');
+    v = sim.line.view; // a restart builds a new line service (and view)
+    expect(v.serviceTime).toBeCloseTo(0, 6);
+    expect(v.upcomingCount).toBe(e.length);
+    const devs: number[] = [];
+    sim.bus.on('stationArrived', () => devs.push(v.scheduleDeviation));
+    for (let i = 0; i < 120 * 400 && devs.length < 3; i++) sim.fixedStep(STEP);
+    expect(devs.length).toBe(3);
+    for (const d of devs) expect(Math.abs(d)).toBeLessThanOrEqual(30);
+  }, 120000);
+
+  it('the schedule counts simulated seconds only: pausing, the clock hotkeys and time-of-day jumps do not move it', () => {
+    const env = createStubEnv({ timeOfDay: 10 });
+    const sim = new Simulation(world, { env, ai: false, mode: 'ride' });
+    const v = sim.line.view;
+    runFor(sim, 20);
+    const a0 = v.upcoming[0].arriveIn;
+    const t0 = v.serviceTime;
+    // paused: update() does nothing
+    sim.paused = true;
+    for (let i = 0; i < 100; i++) sim.update(0.1);
+    expect(v.serviceTime).toBe(t0);
+    expect(v.upcoming[0].arriveIn).toBe(a0);
+    sim.paused = false;
+    // the environment clock jumps (hotkeys): only elapsed simulated time counts
+    env.state.timeOfDay = 3.25;
+    runFor(sim, 5);
+    env.state.timeOfDay = 22.5;
+    runFor(sim, 5);
+    expect(v.serviceTime).toBeCloseTo(t0 + 10, 3);
+    expect(v.upcoming[0].arriveIn).toBeCloseTo(a0 - 10, 3);
+    // and the same run with an untouched clock gives the same schedule
+    const ref = new Simulation(world, { env: createStubEnv({ timeOfDay: 10 }), ai: false, mode: 'ride' });
+    runFor(ref, 30);
+    expect(ref.line.view.upcoming[0].arriveIn).toBeCloseTo(v.upcoming[0].arriveIn, 3);
+  });
+
+  it('early arrival is reported as early; punctuality is judged on the same tolerance', () => {
+    // a driver who has to wait for the schedule: the autopilot arriving a bit early is still "punctual" within 30 s
+    const sim = new Simulation(world, { ai: false, mode: 'ride' });
+    const v = sim.line.view;
+    runFor(sim, 200);
+    if (!v.atStop) runFor(sim, 100, () => v.atStop);
+    expect(v.punctual).toBe(Math.abs(v.scheduleDeviation) <= v.onTimeTolerance);
+    expect(v.lastArrivalDeviation).toBe(v.scheduleDeviation);
   });
 });

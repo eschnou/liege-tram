@@ -14,6 +14,18 @@
  *
  * `update(dt, timeOfDay)` is allocation-free except for emitted events. `view` is a preallocated read-only object
  * updated in place for the HUD.
+ *
+ * Schedule (what the driver is shown)
+ *  - The timetable (`Timetable`) is a list of offsets, in seconds, on the SERVICE CLOCK `t`. `t` only advances by the
+ *    simulation's own `dt`: pausing the simulation, changing the time of day or the clock speed of the environment never
+ *    moves a scheduled time relative to "now". Everything in `view` is therefore expressed as "seconds from now"
+ *    (scheduled time minus `t`) or as a deviation in seconds: nothing depends on the wall clock or on `timeOfDay`.
+ *  - Re-anchoring: when the service (re)starts with the tram standing at a platform, the service clock is set to that stop's
+ *    scheduled arrival and is held at its scheduled departure until the tram has left once ("service start"): standing
+ *    there for minutes (menu, doors, passengers) does not make the whole run late. Starting between stops sets the clock
+ *    to what the timetable expects at that position.
+ *  - Punctuality: arriving within +-`PUNCTUAL_TOLERANCE` s of the shown arrival time is "a l'heure" (the same numbers drive
+ *    `view.punctual`, the score and the HUD).
  */
 import type { IEventBus, ITrackPath } from '../contracts.ts';
 import type { Tram } from '../tram/tram.ts';
@@ -33,6 +45,8 @@ export const OVERSPEED_ON = 0.83;
 export const OVERSPEED_OFF = 0.1;
 /** Seconds a raised pantograph may stay under no wire before it is penalised. */
 export const OFF_WIRE_GRACE = 1.5;
+/** Arriving within this many seconds of the scheduled time (early or late) is on time. */
+export const PUNCTUAL_TOLERANCE = 30;
 
 export type LinePhase = 'running' | 'approaching' | 'atStation' | 'finished';
 
@@ -44,9 +58,28 @@ export interface StopView {
   distance: number;
   side: 'left' | 'right';
   terminus: boolean;
-  /** Scheduled arrival, seconds since service start. */
+  /** Scheduled arrival, seconds on the service clock (`LineView.serviceTime`); prefer `arrivalIn`. */
   scheduledArrival: number;
+  /** Scheduled arrival minus now, seconds: > 0 still to come, < 0 the scheduled time has passed. */
+  arrivalIn: number;
 }
+
+/** One row of the timetable panel: a stop of the run that is not behind the tram yet (or the one it stands at). */
+export interface UpcomingStop {
+  id: string;
+  name: string;
+  index: number;
+  terminus: boolean;
+  /** Scheduled arrival minus now, seconds (negative: the tram should already be there). */
+  arriveIn: number;
+  /** Scheduled departure minus now, seconds (negative: overdue). For the terminus equal to `arriveIn`. */
+  departIn: number;
+  /** True for the first row when the tram stands at this stop (`LineView.atStop`). */
+  current: boolean;
+}
+
+/** Why departure is not allowed yet (first applicable, in this order). */
+export type DepartBlocker = 'none' | 'doors' | 'exchange' | 'minDwell' | 'schedule';
 
 export interface ScoreState {
   total: number;
@@ -72,10 +105,42 @@ export interface LineView {
   /** Next change of the limit ahead; `nextLimitDistance` is Infinity when there is none within 800 m. */
   nextLimitSpeed: number;
   nextLimitDistance: number;
-  /** Seconds, positive = late. */
+  /**
+   * Seconds, positive = late, negative = early. Standing at a stop: the deviation at which the tram arrived (or, after the
+   * doors closed and it started moving, at which it left). Running: actual service time minus the time the timetable
+   * expects at the tram's present position (a continuous value, shown as "en retard / en avance").
+   */
   scheduleDeviation: number;
-  /** Seconds since service start. */
+  /** Deviation of the last arrival at a stop, seconds (positive = late); 0 before the first arrival of the run. */
+  lastArrivalDeviation: number;
+  /** True when |scheduleDeviation| <= `onTimeTolerance`: what the HUD calls "a l'heure" and the score rewards. */
+  punctual: boolean;
+  /** Tolerance for `punctual`, seconds (= PUNCTUAL_TOLERANCE). */
+  onTimeTolerance: number;
+  /** Seconds on the service clock (advances with simulated time only; re-anchored on restart). */
   serviceTime: number;
+  /**
+   * True while the nose is within the platform window of the next stop ([-8 m, +25 m] of the stop point) and the tram is
+   * (almost) at standstill: the "departure" fields below apply. `atStop` (doors released, tram registered as arrived) implies it.
+   */
+  atPlatform: boolean;
+  /**
+   * Scheduled departure of the stop the tram stands at, minus now, seconds. Negative once overdue. 0 unless `atPlatform`.
+   * At service start it counts down from the first allowance (then stays at 0: the clock is held, see the header).
+   */
+  departIn: number;
+  /** Seconds the doors must still stay open at least (minimum dwell), 0 when satisfied or not at a stop. */
+  minDwellRemaining: number;
+  /**
+   * May the tram leave now? Only meaningful while `atPlatform`; true otherwise. Equals `LineService.canDepart` once the
+   * tram has arrived; before that it only checks the schedule and says 'doors' (release the platform-side doors first).
+   */
+  departPermitted: boolean;
+  /** First reason why `departPermitted` is false ('none' when it is true). */
+  departBlocker: DepartBlocker;
+  /** Remaining stops of the run, nearest first, `upcomingCount` valid rows (preallocated, updated in place). */
+  upcoming: UpcomingStop[];
+  upcomingCount: number;
   overspeed: boolean;
   /** Estimated seconds until the passenger exchange is complete while at a station. */
   exchangeRemaining: number;
@@ -126,6 +191,11 @@ export class LineService {
   private visit = 0;
   private finished = false;
   private arrivalDev = 0;
+  private lastArrDev = 0;
+  /** Service start: the clock is held at the scheduled departure of the stop the run started at until the first departure. */
+  private anchored = false;
+  /** Departure forced by a supervisor (AI watchdog): the exchange is over and the schedule is waived for this visit. */
+  private waived = false;
   // exchange
   private exchStarted = false;
   private exchDone = false;
@@ -165,7 +235,8 @@ export class LineService {
     this.profile = SpeedProfile.of(o.track, bodyLength);
     this.timetable = new Timetable(this.stops, o.track, { bodyLength, ...o.timetable });
     this.score = { total: 0, punctuality: 0, stops: 0, comfort: 0, rules: 0, stopsServed: 0, stopsMissed: 0, overspeeds: 0, violations: 0 };
-    const sv = (): StopView => ({ id: '', name: '', index: -1, distance: Infinity, side: 'right', terminus: false, scheduledArrival: 0 });
+    const sv = (): StopView => ({ id: '', name: '', index: -1, distance: Infinity, side: 'right', terminus: false, scheduledArrival: 0, arrivalIn: 0 });
+    const upcoming: UpcomingStop[] = this.stops.map((st) => ({ id: st.id, name: st.name, index: st.index, terminus: st.terminal, arriveIn: 0, departIn: 0, current: false }));
     this.view = {
       phase: 'running',
       hasNextStop: false,
@@ -175,7 +246,17 @@ export class LineService {
       nextLimitSpeed: 0,
       nextLimitDistance: Infinity,
       scheduleDeviation: 0,
+      lastArrivalDeviation: 0,
+      punctual: true,
+      onTimeTolerance: PUNCTUAL_TOLERANCE,
       serviceTime: 0,
+      atPlatform: false,
+      departIn: 0,
+      minDwellRemaining: 0,
+      departPermitted: true,
+      departBlocker: 'none',
+      upcoming,
+      upcomingCount: 0,
       overspeed: false,
       exchangeRemaining: 0,
       lastAlighted: 0,
@@ -204,8 +285,20 @@ export class LineService {
     if (!this.atStation) return true;
     if (!this.exchDone) return false;
     if (this.openTimer < this.minOpenTime) return false;
-    if (this.holdForSchedule && this.t < this.timetable.entries[this.idx].depart) return false;
+    if (this.holdForSchedule && !this.waived && this.t < this.timetable.entries[this.idx].depart) return false;
     return true;
+  }
+
+  /**
+   * Supervisor override (AI watchdog, never the player): end the passenger exchange and waive the schedule for the visit in
+   * progress so that the tram can leave.
+   */
+  forceDeparture(): void {
+    if (!this.atStation) return;
+    this.exchStarted = true;
+    this.exchDone = true;
+    this.waived = true;
+    if (this.openTimer < this.minOpenTime) this.openTimer = this.minOpenTime;
   }
 
   /** Doors must stay open: passengers are still getting on or off. */
@@ -232,6 +325,9 @@ export class LineService {
     this.harshTime = 0;
     this.limitScanT = 0;
     this.arrivalDev = 0;
+    this.lastArrDev = 0;
+    this.anchored = false;
+    this.waived = false;
     const st = this.tram.state;
     this.prevEmergency = st.emergencyApplied;
     this.prevVigilance = st.vigilance;
@@ -247,8 +343,10 @@ export class LineService {
     this.finished = this.idx >= this.stops.length;
     // Service clock: standing at a platform = on time for that stop; otherwise on time for the position.
     if (!this.finished) {
-      if (this.announced) this.t = this.timetable.entries[this.idx].arrive;
-      else if (this.idx > 0) this.t = this.timetable.expectedTime(this.idx, st.s);
+      if (this.announced) {
+        this.t = this.timetable.entries[this.idx].arrive;
+        this.anchored = true;
+      } else if (this.idx > 0) this.t = this.timetable.expectedTime(this.idx, st.s);
     }
     this.view.lastAlighted = this.view.lastBoarded = 0;
     this.refreshView(0, true);
@@ -266,6 +364,10 @@ export class LineService {
   update(dt: number, timeOfDay: number): void {
     if (!(dt > 0)) return;
     this.t += dt;
+    if (this.anchored) {
+      const hold = this.timetable.entries[this.idx]?.depart;
+      if (hold !== undefined && this.t > hold) this.t = hold;
+    }
     const st = this.tram.state;
     this.checkRules(dt);
     if (!this.finished) this.station(dt, timeOfDay);
@@ -405,6 +507,7 @@ export class LineService {
     this.exchDone = false;
     this.exchTimer = 0;
     this.openTimer = 0;
+    this.waived = false;
     const err = st.s - stop.s;
     this.bus.emit({ type: 'stationArrived', stationId: stop.id, name: stop.name, stopError: err });
     this.score.stopsServed++;
@@ -412,13 +515,15 @@ export class LineService {
     const ae = Math.abs(err);
     const stopScore = ae <= 0.5 ? 5 : ae <= 1 ? 3 : ae <= 2 ? 1 : ae <= 5 ? 0 : -2;
     this.penalise('stops', stopScore, ae <= 0.5 ? 'Arrêt précis' : ae <= 5 ? `Arrêt à ${err >= 0 ? '+' : ''}${err.toFixed(1)} m` : `Arrêt mal placé (${err.toFixed(1)} m)`);
-    // punctuality (the first stop is the start of service)
+    // punctuality (the stop the run started at is the start of service: nothing to be late for)
     const entry = this.timetable.entries[this.idx];
-    this.arrivalDev = this.t - entry.arrive;
-    if (!stop.first) {
+    this.arrivalDev = this.anchored ? 0 : this.t - entry.arrive;
+    this.lastArrDev = this.arrivalDev;
+    if (!stop.first && !this.anchored) {
       const d = this.arrivalDev;
-      const p = d <= 30 ? 3 : d <= 90 ? 1 : d <= 180 ? -1 : -3;
-      this.penalise('punctuality', p, d <= 30 ? 'Ponctualité' : `Retard de ${Math.round(d)} s`);
+      const ad = Math.abs(d);
+      const p = ad <= PUNCTUAL_TOLERANCE ? 3 : d < 0 ? 1 : d <= 90 ? 1 : d <= 180 ? -1 : -3;
+      this.penalise('punctuality', p, ad <= PUNCTUAL_TOLERANCE ? 'Ponctualité' : d < 0 ? `En avance de ${Math.round(-d)} s` : `Retard de ${Math.round(d)} s`);
       // comfort over the leg just run
       if (this.movingTime > 5) {
         const frac = this.harshTime / this.movingTime;
@@ -439,8 +544,10 @@ export class LineService {
   private depart(stop: LineStop): void {
     this.bus.emit({ type: 'stationDeparted', stationId: stop.id });
     const entry = this.timetable.entries[this.idx];
-    if (this.t < entry.depart - 3 && !stop.terminal) this.penalise('rules', -2, 'Départ avant l\'heure');
-    this.arrivalDev = this.t - entry.depart;
+    if (this.t < entry.depart - 3 && !stop.terminal && !this.waived) this.penalise('rules', -2, 'Départ avant l\'heure');
+    this.arrivalDev = this.anchored ? 0 : this.t - entry.depart;
+    this.anchored = false;
+    this.waived = false;
     this.atStation = false;
     this.exchStarted = false;
     this.view.exchangeRemaining = 0;
@@ -449,6 +556,7 @@ export class LineService {
 
   private advance(): void {
     this.idx++;
+    this.anchored = false;
     this.announced = false;
     this.atStation = false;
     this.offPlatformFlag = false;
@@ -500,6 +608,63 @@ export class LineService {
     }
   }
 
+  /** Departure and timetable fields of the view (see `LineView`). */
+  private refreshSchedule(): void {
+    const v = this.view;
+    const entries = this.timetable.entries;
+    const t = this.t;
+    const stop = this.stops[this.idx];
+    const live = stop !== undefined && !this.finished;
+    // timetable panel
+    let n = 0;
+    if (live) {
+      for (let i = this.idx; i < this.stops.length; i++, n++) {
+        const row = v.upcoming[n];
+        const sp = this.stops[i];
+        row.id = sp.id;
+        row.name = sp.name;
+        row.index = sp.index;
+        row.terminus = sp.terminal;
+        row.arriveIn = entries[i].arrive - t;
+        row.departIn = entries[i].depart - t;
+        row.current = n === 0 && this.atStation;
+      }
+    }
+    v.upcomingCount = n;
+    if (!live) {
+      v.atPlatform = false;
+      v.departIn = 0;
+      v.minDwellRemaining = 0;
+      v.departPermitted = true;
+      v.departBlocker = 'none';
+      return;
+    }
+    const st = this.tram.state;
+    const dist = stop.s - st.s;
+    const atPlatform = this.atStation || (dist <= ARRIVE_BEFORE && dist >= -ARRIVE_AFTER && Math.abs(st.v) < 0.5);
+    v.atPlatform = atPlatform;
+    if (!atPlatform) {
+      v.departIn = 0;
+      v.minDwellRemaining = 0;
+      v.departPermitted = true;
+      v.departBlocker = 'none';
+      return;
+    }
+    const e = entries[this.idx];
+    v.departIn = e.depart - t;
+    v.minDwellRemaining = this.atStation ? Math.max(0, this.minOpenTime - this.openTimer) : 0;
+    const scheduleOk = !this.holdForSchedule || this.waived || t >= e.depart;
+    let blocker: DepartBlocker = 'none';
+    if (!this.atStation) blocker = 'doors';
+    else if (!this.exchStarted) blocker = 'doors';
+    else if (!this.exchDone) blocker = 'exchange';
+    else if (this.openTimer < this.minOpenTime) blocker = 'minDwell';
+    else if (!scheduleOk) blocker = 'schedule';
+    if (blocker === 'none' && !this.atStation && !scheduleOk) blocker = 'schedule';
+    v.departBlocker = blocker;
+    v.departPermitted = blocker === 'none';
+  }
+
   // ── HUD view ──
 
   private refreshView(dt: number, force: boolean): void {
@@ -521,12 +686,17 @@ export class LineService {
       n.side = stop.side;
       n.terminus = stop.terminal;
       n.scheduledArrival = this.timetable.entries[this.idx].arrive;
+      n.arrivalIn = n.scheduledArrival - this.t;
     }
     v.phase = this.finished ? 'finished' : this.atStation ? 'atStation' : v.hasNextStop && v.nextStop.distance < 150 ? 'approaching' : 'running';
     // schedule deviation
     if (this.atStation) v.scheduleDeviation = this.arrivalDev;
+    else if (this.anchored) v.scheduleDeviation = 0; // service start: the clock is held at the first departure
     else if (v.hasNextStop && this.idx > 0) v.scheduleDeviation = this.t - this.timetable.expectedTime(this.idx, st.s);
-    else if (this.idx === 0) v.scheduleDeviation = Math.max(0, this.t - this.timetable.entries[0].depart);
+    else if (this.idx === 0) v.scheduleDeviation = this.anchored ? 0 : Math.max(0, this.t - this.timetable.entries[0].depart);
+    v.lastArrivalDeviation = this.lastArrDev;
+    v.punctual = Math.abs(v.scheduleDeviation) <= PUNCTUAL_TOLERANCE;
+    this.refreshSchedule();
     // upcoming limit, ~4 Hz
     this.limitScanT -= dt;
     if (force || this.limitScanT <= 0) {

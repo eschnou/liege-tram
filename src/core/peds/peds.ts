@@ -943,7 +943,13 @@ export class Pedestrians {
   private waitAtKerb(p: Ped, dt: number): void {
     p.timer += 0;
     const g = this.graph;
-    const e = g.edges[p.edge];
+    const e = p.edge >= 0 ? g.edges[p.edge] : undefined;
+    if (e === undefined) {
+      // off the walk graph (free walker that kept a crossing reference): nothing to wait for, a crash here froze the whole simulation
+      p.xing = null;
+      p.state = PedState.Walking;
+      return;
+    }
     // re-evaluate a few times a second
     p.stuck += dt;
     if (p.stuck < 0.2) return;

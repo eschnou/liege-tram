@@ -31,6 +31,8 @@ import type { EnvLike } from './env-stub.ts';
 import type { SignalAhead } from '../signals/types.ts';
 
 export const STEP = 1 / 120;
+/** An AI tram this close behind a standing tram is simply queueing (m, nose to tail). */
+const OBSTACLE_TRAM_GAP = 40;
 const ENV_STEP = 1 / 30;
 
 export type SimMode = 'drive' | 'ride';
@@ -45,7 +47,7 @@ export interface SimSystem {
 export interface AiOptions {
   /** Trams running on main-in. Default 2. */
   opposite?: number;
-  /** Trams on main-out ahead of the player. Default 1. */
+  /** Trams on main-out ahead of the player. Default 0 (the player's track is his own; only oncoming trams run). */
   ahead?: number;
   /** Trams on main-out behind the player (spawned at the start of the track after `headway` if no earlier stop). Default 0. */
   behind?: number;
@@ -90,7 +92,18 @@ export interface SimTram {
   respawnAt: number;
   /** Overlap events involving this tram as the rear one. */
   collisions: number;
+  /** AI only: seconds at standstill outside a normal wait (watchdog input). */
+  stillFor: number;
+  /** AI only: driver phase during the last watchdog step (the wait restarts when it changes). */
+  stillPhase: string;
+  /** AI only: gap to the tram standing/slow right ahead of this one, m (Infinity when none): a tram is no deadlock to break. */
+  tramGap: number;
+  /** AI only: how many times the watchdog had to intervene for this tram. */
+  unstuck: number;
 }
+
+/** Seconds a stopped AI tram may wait before the watchdog steps in, by situation (all far above any normal wait). */
+export const WATCHDOG = { dwell: 150, signal: 120, obstacle: 90, other: 45, noPower: 20 } as const;
 
 interface PedCrossing {
   id: string;
@@ -123,6 +136,10 @@ export class Simulation {
   maxFrameTime: number;
   /** Total tram-tram overlaps ever detected (should stay 0 for AI-AI). */
   aiCollisions = 0;
+  /** Errors thrown by `systems` (each failing system is removed from `systems` and never stepped again), oldest first. */
+  readonly systemFailures: unknown[] = [];
+  /** Total interventions of the AI watchdog (an AI tram that stood still for too long); 0 in a healthy run. */
+  watchdogInterventions = 0;
   /**
    * Hook for the pedestrian module: are people at this unsignalised crossing? Default: always true for unsignalised
    * pedestrian/cycle crossings (conservative; drivers slow down and ring the bell).
@@ -171,6 +188,7 @@ export class Simulation {
     }
     for (const l of this.pedByTrack.values()) l.sort((a, b) => a.near - b.near);
 
+    if (opts.startStation !== undefined) this.startIndex = this.resolveStation(opts.startStation);
     this.build();
   }
 
@@ -275,6 +293,7 @@ export class Simulation {
     }
 
     this.checkCollisions();
+    this.watchdog(h);
     this.signals.step(h);
     for (let i = 0; i < trams.length; i++) {
       const t = trams[i];
@@ -282,7 +301,16 @@ export class Simulation {
       t.line.update(h, tod);
     }
     this.handleTurnback();
-    for (let i = 0; i < this.systems.length; i++) this.systems[i].step(h, this);
+    for (let i = 0; i < this.systems.length; i++) {
+      try {
+        this.systems[i].step(h, this);
+      } catch (e) {
+        // A failing extension (city life, ...) must not freeze the trams: it is dropped and reported in `systemFailures`.
+        this.systemFailures.push(e);
+        this.systems.splice(i, 1);
+        i--;
+      }
+    }
   }
 
   // ───────────────────────── internals ─────────────────────────
@@ -313,6 +341,7 @@ export class Simulation {
         vo = o.tram.state.v;
       }
     }
+    t.tramGap = gap < 400 && vo < 0.5 ? gap : Infinity;
     if (gap < 400) d.obstacleAhead(gap, vo);
     if (this.signals.nextSignal(t.trackId, st.s, 400, this.signalAhead)) d.signalAhead(this.signalAhead.distance, this.signalAhead.aspect);
     const peds = this.pedByTrack.get(t.trackId);
@@ -353,6 +382,55 @@ export class Simulation {
           if (rear.role === 'player') this.trams[0].line.penalise('rules', -30, 'Collision avec un tram');
         }
       }
+    }
+  }
+
+  /**
+   * AI trams must never wait for ever. A stopped AI tram that is not held by a tram right ahead of it (a human player
+   * included: that is traffic, not a fault) is given a generous time per situation; after that the cause is lifted
+   * (`driver.unstick()`, passenger exchange / schedule waived, flat battery topped up) and the wait starts over.
+   */
+  private watchdog(h: number): void {
+    const trams = this.trams;
+    for (let i = 1; i < trams.length; i++) {
+      const t = trams[i];
+      if (t.hidden) {
+        t.stillFor = 0;
+        continue;
+      }
+      const st = t.tram.state;
+      const d = t.driver;
+      if (Math.abs(st.v) >= 0.1 || d.phase === 'terminated') {
+        t.stillFor = 0;
+        continue;
+      }
+      if (t.tramGap < OBSTACLE_TRAM_GAP && d.phase === 'running') {
+        t.stillFor = 0;
+        continue;
+      }
+      if (d.phase !== t.stillPhase) {
+        t.stillPhase = d.phase;
+        t.stillFor = 0;
+      }
+      t.stillFor += h;
+      let limit: number;
+      if (d.phase === 'dwell') limit = WATCHDOG.dwell;
+      else if (d.reason === 'signal') limit = WATCHDOG.signal;
+      else if (d.reason === 'obstacle') limit = WATCHDOG.obstacle;
+      else limit = WATCHDOG.other;
+      if (st.powerSource === 'none' && t.stillFor > WATCHDOG.noPower) {
+        t.tram.setBattery(0.3);
+        t.stillFor = 0;
+        t.unstuck++;
+        this.watchdogInterventions++;
+        continue;
+      }
+      if (t.stillFor < limit) continue;
+      t.stillFor = 0;
+      t.unstuck++;
+      this.watchdogInterventions++;
+      if (d.phase === 'dwell') t.line.forceDeparture();
+      d.unstick();
     }
   }
 
@@ -417,7 +495,7 @@ export class Simulation {
       announce: role === 'player',
     });
     const length = this.spec.moduleLengths.reduce((a, b) => a + b, 0);
-    const entry: SimTram = { id, role, tram, driver, line, bus, trackId, length, hidden: false, prevS: 0, respawnAt: 0, collisions: 0 };
+    const entry: SimTram = { id, role, tram, driver, line, bus, trackId, length, hidden: false, prevS: 0, respawnAt: 0, collisions: 0, stillFor: 0, stillPhase: '', tramGap: Infinity, unstuck: 0 };
     return entry;
   }
 
@@ -433,7 +511,6 @@ export class Simulation {
     const playerTrackId = o.playerTrack ?? 'main-out';
     const pStops = this.stops.get(playerTrackId) ?? [];
     if (pStops.length === 0) throw new Error(`Simulation: no stations on track '${playerTrackId}'`);
-    if (o.startStation !== undefined && this.startIndex === 0) this.startIndex = this.resolveStation(o.startStation);
     const startIdx = Math.min(this.startIndex, pStops.length - 1);
 
     const player = this.makeTram('player', 'player', playerTrackId, this.bus, this.seed, o.passengers ?? Math.round(this.spec.maxPassengers * 0.15));
@@ -466,7 +543,7 @@ export class Simulation {
       addAi('main-in', Math.floor(((k + 1) * inStops.length) / (nOpp + 1)), 0);
     }
     // ahead of the player on the same track
-    for (let k = 0; k < (ai.ahead ?? 1); k++) {
+    for (let k = 0; k < (ai.ahead ?? 0); k++) {
       const idx = startIdx + 2 * (k + 1);
       if (idx < pStops.length) addAi(playerTrackId, idx, 0);
     }

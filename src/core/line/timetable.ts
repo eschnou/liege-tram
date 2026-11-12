@@ -17,7 +17,10 @@ export interface TimetableOptions {
   decel?: number;
   /** Speed kept below the limit, m/s. */
   margin?: number;
-  /** Multiplicative recovery allowance on running times. */
+  /**
+   * Multiplicative recovery allowance on running times (default 1.07: the autopilot, which follows the same speed profile
+   * with its comfort accelerations, arrives 1-5 s early per leg; a careful human has the rest).
+   */
   allowance?: number;
   /** Delay between "service starts" and the first scheduled departure. */
   startDelay?: number;
@@ -64,7 +67,7 @@ export class Timetable {
     const accel = o.accel ?? 0.9;
     const decel = o.decel ?? 0.9;
     const margin = o.margin ?? 0.8;
-    this.allowance = o.allowance ?? 1.04;
+    this.allowance = o.allowance ?? 1.07;
     let t = o.startDelay ?? 45;
     for (let i = 0; i < stops.length; i++) {
       const st = stops[i];

@@ -506,3 +506,61 @@ describe.skipIf(!existsSync(REAL))('real world (Guillemins -> Saint-Lambert)', (
     expect(perSecond).toBeLessThan(120);
   }, 120_000);
 });
+
+describe('standing trams are never held for ever by city agents', () => {
+  it('a pedestrian standing on the rails in front of a standing tram is made to step aside (people only react to moving trams)', () => {
+    const { sim, life } = setup({ hour: 12, pedDensity: 0, vehDensity: 0, ai: false, station: 1 });
+    run(sim, 1);
+    const nose = sim.player.state.s;
+    const p = life.debug.peds.spawnStatic(0.1, -(nose + 5), 0.2)!;
+    expect(p).not.toBeNull();
+    let sawObstacle = false;
+    for (let i = 0; i < 120 / STEP && sim.player.state.s < nose + 60; i++) {
+      sim.fixedStep(STEP);
+      if (life.debug.interaction.playerObstacle?.who === 2) sawObstacle = true;
+    }
+    expect(sawObstacle).toBe(true); // the ped really was an obstacle for the standing tram ...
+    expect(life.stats.pedestrians.evaded).toBeGreaterThan(0); // ... and was sent out of the way
+    expect(Math.abs(p.x)).toBeGreaterThan(1.8);
+    expect(sim.player.state.s).toBeGreaterThan(nose + 20);
+    expect(life.stats.interaction.collisions).toBe(0);
+  }, 60000);
+
+  it('a track rider standing in front of a standing tram leaves the track bed after a while', () => {
+    const { sim, life } = setup({ hour: 12, pedDensity: 0, vehDensity: 0, ai: false, station: 1 });
+    run(sim, 1);
+    const nose = sim.player.state.s;
+    life.debug.interaction.riders.push({ id: 98, trackIdx: 0, s: nose + 6, lat: 0, v: 0, leaveAt: 1e9, leaving: false, x: 0, z: -(nose + 6), yaw: 0, px: 0, pz: -(nose + 6), pyaw: 0, born: nose + 6 });
+    for (let i = 0; i < 150 / STEP && sim.player.state.s < nose + 60; i++) sim.fixedStep(STEP);
+    expect(sim.player.state.s).toBeGreaterThan(nose + 20);
+  }, 60000);
+
+  it('an obstacle scan that is no longer refreshed (agent tick failed) is not handed to the drivers', () => {
+    const { sim, life } = setup({ hour: 12, pedDensity: 0, vehDensity: 0, ai: false, station: 1 });
+    run(sim, 1);
+    const nose = sim.player.state.s;
+    life.debug.interaction.riders.push({ id: 97, trackIdx: 0, s: nose + 30, lat: 0, v: 0, leaveAt: 1e9, leaving: false, x: 0, z: -(nose + 30), yaw: 0, px: 0, pz: -(nose + 30), pyaw: 0, born: nose + 30 });
+    run(sim, 0.5);
+    const drv = sim.playerDriver as unknown as { obsGap: number };
+    drv.obsGap = Infinity;
+    life.debug.interaction.feed();
+    expect(drv.obsGap).toBeLessThan(40); // fresh scan: handed over
+    drv.obsGap = Infinity;
+    sim.time += 2; // no scan for 2 s
+    life.debug.interaction.feed();
+    expect(drv.obsGap).toBe(Infinity);
+  });
+
+  it('a pedestrian that left the walk graph but kept a kerb-waiting reference does not crash the simulation', () => {
+    const { sim, life } = setup({ hour: 12, pedDensity: 0, vehDensity: 0, ai: false, station: 1 });
+    const p = life.debug.peds.spawnStatic(8, -300, 0.2)!;
+    p.script = false;
+    p.state = PedState.Waiting;
+    p.edge = -1;
+    p.free = true;
+    p.xing = life.debug.walk.xings[0] as unknown as typeof p.xing;
+    expect(() => run(sim, 2)).not.toThrow();
+    expect(sim.systemFailures).toHaveLength(0);
+    expect(p.xing).toBeNull();
+  });
+});
