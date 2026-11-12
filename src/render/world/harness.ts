@@ -224,6 +224,9 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   if (params.get('life') !== '0') {
     const d = quality.density;
     life = createCityLife(data, sim, { maxVehicles: Math.round(130 * d), maxPedestrians: Math.round(240 * d) });
+    // createCityLife's warmup fills the disc around the previous focus (refreshEnv runs before refreshViews):
+    // re-populate now that the focus is the teleported player tram
+    life.followPlayer();
   }
 
   // ───────────── world parts ─────────────
