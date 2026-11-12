@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "shot": "node tools/shot.mjs",
-    "data": "node tools/pipeline/build.ts"
+    "data": "node tools/pipeline/build.ts",
+    "bake": "node tools/bake-ground/bake.ts"
   },
   "dependencies": {
     "polygon-clipping": "^0.15.7",
