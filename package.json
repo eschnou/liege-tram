@@ -17,9 +17,12 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "@types/pngjs": "^6.0.5",
     "@types/three": "^0.187.0",
     "@types/webxr": "^0.5.24",
+    "geotiff": "^3.0.5",
     "playwright": "^1.65.0",
+    "pngjs": "^7.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.0"
