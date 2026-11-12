@@ -69,4 +69,4 @@ export function applyLayer<T extends Material>(material: T, layer: number): T {
 }
 
 /** Real-world vertical dimensions shared by parts, metres. */
-export const DIM = { kerb: 0.12, platform: 0.3, railHead: 0.0, wireHeight: 5.9, gauge: 1.435, trackOwnHalfWidth: 1.6 } as const;
+export const DIM = { kerb: 0.12, platform: 0.32, railHead: 0.0, wireHeight: 5.9, gauge: 1.435, trackOwnHalfWidth: 1.6 } as const;
