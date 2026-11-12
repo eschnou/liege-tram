@@ -5,6 +5,7 @@
  */
 import type { Group, Material, PerspectiveCamera, Vector3 } from 'three';
 import type { EnvState } from '../../core/contracts.ts';
+import type { CityLife } from '../../core/life/index.ts';
 import type { Simulation } from '../../core/sim/index.ts';
 import type { TrackPath } from '../../core/track/index.ts';
 import type { GroundModel } from '../../world/ground.ts';
@@ -28,6 +29,8 @@ export interface WorldBuildContext {
   sky: ReturnType<typeof createSkyEnvironment>;
   /** The running simulation (signals, trams, line). Always present: sandboxes run one on autopilot. */
   sim: Simulation;
+  /** Road traffic and pedestrians (src/core/life), already registered with `sim`. Absent when city life is disabled. */
+  life?: CityLife;
 }
 
 export interface WorldFrame {
