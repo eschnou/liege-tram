@@ -143,9 +143,9 @@ const ARCH = fn([
   [3.21, 1.59], [3.4, 1.93], [3.54, 2.22], [3.6, 2.5],
 ]);
 /** how far the centre line bulges ahead of the corners */
-const BULGE = fn([[0.28, 0.15], [0.65, 0.15], [1.0, 0.16], [1.3, 0.2], [1.63, 0.22], [2.42, 0.22], [2.81, 0.2], [3.21, 0.18], [3.4, 0.15], [3.54, 0.12], [3.6, 0.1]]);
-const FILLET = fn([[0.28, 0.3], [0.65, 0.28], [1.0, 0.22], [1.4, 0.19], [3.0, 0.17], [3.6, 0.12]]);
-const ARCH_BAND_SIDE = 0.16;
+const BULGE = fn([[0.28, 0.2], [0.65, 0.2], [1.0, 0.21], [1.3, 0.24], [1.63, 0.25], [2.42, 0.24], [2.81, 0.22], [3.21, 0.19], [3.4, 0.16], [3.54, 0.13], [3.6, 0.1]]);
+const FILLET = fn([[0.28, 0.5], [0.65, 0.5], [1.0, 0.44], [1.4, 0.36], [2.2, 0.3], [3.0, 0.24], [3.6, 0.16]]);
+const ARCH_BAND_SIDE = 0.3;
 const TAU_B = 0.72;
 
 /** Fill the nose plan fields of a row (needs x, y). */
@@ -209,7 +209,7 @@ export function makeProfile(spec: TramSpec, q: QualitySettings): Profile {
     return total;
   };
   const sCap = sAtY(LIV.capY);
-  const nUni = q.tier === 'quest' ? 16 : q.tier === 'low' ? 22 : 34;
+  const nUni = q.tier === 'quest' ? 9 : q.tier === 'low' ? 22 : 34;
   const params = new Set<number>();
   for (let i = 0; i <= nUni; i++) params.add((total * i) / nUni);
   for (const y of [lv.FL, LIV.gTopY, LIV.cheekY, LIV.sideLow, lv.winBot, LIV.w1Bot, LIV.gBot, lv.doorGlassBot, lv.doorGlassTop, lv.doorTop, lv.winTop, lv.ceil, LIV.sideFair, 3.3])
@@ -237,6 +237,7 @@ export function makeProfile(spec: TramSpec, q: QualitySettings): Profile {
 // rounded fairing ends (side view) at module ends
 const END_Y = LIV.sideFair, END_R = 0.42, END_HMIN = 0.42;
 const END_COLS = [0.04, 0.1, 0.19, 0.3];
+const END_COLS_CHEAP = [0.08, 0.25];
 function endDeform(p: Profile, r: Row, e: number): Row {
   if (r.y <= END_Y) return r;
   const t = Math.min(1, e / END_R);
@@ -377,7 +378,7 @@ function shellHalf(p: Profile, lay: ModuleLayout, B: Buckets, o: ShellOpts): voi
   const code = (mode: number) => livCode(kc, o.end, true, mode, lay.L);
   const cols: Col[] = [];
   if (cab) {
-    const nA = o.cheap ? 6 : 12, nF = o.cheap ? 3 : 6, nS = o.cheap ? 4 : 8;
+    const nA = o.cheap ? 5 : 12, nF = o.cheap ? 2 : 6, nS = o.cheap ? 3 : 8;
     for (let k = 0; k < nA; k++) cols.push({ k: 'nose', t: (Math.PI / 2) * (1 - (TAU_B * k) / nA) });
     for (let k = 0; k <= nF; k++) cols.push({ k: 'nose', t: (Math.PI / 2) * (1 - TAU_B - ((1 - TAU_B) * k) / nF) });
     for (let k = 1; k < nS; k++) cols.push({ k: 'stretch', t: k / nS });
@@ -391,7 +392,7 @@ function shellHalf(p: Profile, lay: ModuleLayout, B: Buckets, o: ShellOpts): voi
     zs.add(a);
     zs.add(b);
   }
-  for (const e of END_COLS) {
+  for (const e of o.cheap ? END_COLS_CHEAP : END_COLS) {
     zs.add(lay.z1 - e);
     if (!cab) zs.add(lay.z0 + e);
   }

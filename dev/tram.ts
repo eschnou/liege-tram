@@ -47,18 +47,18 @@ function skyScene(night: boolean): Scene {
       void main(){
         float h = vD.y;
         vec3 zen = mix(vec3(0.18,0.36,0.72), vec3(0.004,0.007,0.016), night);
-        vec3 hor = mix(vec3(0.75,0.82,0.9), vec3(0.03,0.035,0.05), night);
-        vec3 gnd = mix(vec3(0.16,0.15,0.14), vec3(0.008,0.008,0.01), night);
-        vec3 c = h > 0.0 ? mix(hor, zen, pow(h, 0.55)) : mix(hor * 0.6, gnd, pow(-h, 0.35));
+        vec3 hor = mix(vec3(0.62,0.7,0.8), vec3(0.03,0.035,0.05), night);
+        vec3 gnd = mix(vec3(0.2,0.19,0.17), vec3(0.008,0.008,0.01), night);
+        vec3 c = h > 0.0 ? mix(hor, zen, pow(h, 0.55)) : mix(hor * 0.4, gnd, pow(-h, 0.35));
         vec3 sd = normalize(vec3(-0.5, 0.75, -0.35));
         c += (1.0 - night) * vec3(30.0, 27.0, 22.0) * smoothstep(0.9993, 0.9997, dot(vD, sd));
         c += (1.0 - night) * vec3(0.4, 0.35, 0.25) * pow(max(dot(vD, sd), 0.0), 8.0);
         // a few bright 'buildings' bands near the horizon so reflections have structure
         // a street: building facades and trees around the horizon so the glossy black paint has something dark to reflect
         float az = atan(vD.z, vD.x);
-        float hb = 0.16 + 0.1 * sin(az * 7.0) + 0.06 * sin(az * 17.0 + 1.3);
+        float hb = 0.3 + 0.12 * sin(az * 7.0) + 0.06 * sin(az * 17.0 + 1.3);
         float b = step(-0.02, h) * step(h, hb);
-        vec3 fac = mix(vec3(0.16, 0.14, 0.13), vec3(0.32, 0.3, 0.28), step(0.5, fract(az * 9.0)));
+        vec3 fac = mix(vec3(0.07, 0.065, 0.06), vec3(0.2, 0.19, 0.18), step(0.55, fract(az * 9.0))) * (0.8 + 0.4 * step(0.5, fract(h * 40.0)));
         c = mix(c, mix(fac, vec3(0.02,0.018,0.015), night), b * 0.9);
         gl_FragColor = vec4(c, 1.0);
       }`,

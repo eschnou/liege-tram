@@ -19,7 +19,7 @@ import { Color } from 'three';
 
 export const LIV = {
   /** half width of the silver arch band, m (surface distance) */
-  HA: 0.1,
+  HA: 0.12,
   /** corner radius where the arch legs meet the roof-cap row, m */
   RC: 0.45,
   /** height of the roof-cap row (top edge of the black front face) */
@@ -260,7 +260,8 @@ export function livPaintFrag(): string {
   vec3 silverCol = SILVER;
   vec3 overCol = vec3(0.0); float overA = 0.0; // lettering on top
   vec3 emi = vec3(0.0);
-  float dark = 0.0;         // rubber / grille amount
+  float dark = 0.0;         // rubber amount
+  float grille = 0.0;       // louvre slats
   if (lc.kind == 1.0) {
     float fc = livFace(l);
     float face = livIn(fc + LIV_HA);
@@ -290,10 +291,8 @@ export function livPaintFrag(): string {
     // cap grille (louvres) above the windscreen
     float gw = abs(l.y + uLivW.y);
     float gr = face * livIn(max(gw - 0.5, abs(l.z + 0.2) - 0.075));
-    if (gr > 0.0) {
-      float slat = step(0.5, fract((l.z + 0.2) / 0.026));
-      dark = max(dark, gr * (0.55 + 0.45 * slat));
-    }
+    float slat = smoothstep(0.35, 0.45, fract((l.z + 0.2) / 0.028)) * smoothstep(0.95, 0.85, fract((l.z + 0.2) / 0.028));
+    grille = gr * slat;
 #ifdef TRAM_LAMP
     // LED corner lines + headlight dots (lamp ids: end*8 + k)
     if (face > 0.0 && y < ${f(L.gBot)} && l.y > -0.85) {
@@ -353,7 +352,8 @@ export function livPaintFrag(): string {
     silverCol *= 1.0 - 0.4 * livIn(abs(y - 0.6) - 0.003);
   }
   vec3 col = mix(BLACK, silverCol, sv);
-  col = mix(col, RUBBER, dark * (1.0 - sv * 0.0));
+  col = mix(col, RUBBER, dark);
+  col = mix(col, ${linRGB(0x55585d)}, grille);
   col = mix(col, overCol, overA);
   diffuseColor.rgb = col;
   livSilver = sv * (1.0 - overA) * (1.0 - dark);

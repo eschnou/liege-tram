@@ -247,7 +247,7 @@ function patch(m: Material, flags: PatchFlags, uniforms: TramUniforms | null): v
     fs = fs.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + FRAG_EMISSIVE);
     if (flags.light) {
       // inside the car body the sky is seen only through the windows: damp ambient/indirect light
-      fs = fs.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= 0.42; reflectedLight.indirectSpecular *= 0.5;');
+      fs = fs.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= 0.65; reflectedLight.indirectSpecular *= 0.6;');
     }
     if (flags.glass) {
       fs = fs.replace(

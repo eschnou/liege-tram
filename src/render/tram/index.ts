@@ -127,10 +127,9 @@ function releaseGeometry(spec: TramSpec, q: QualitySettings, variant: string): v
 // ───────── model ─────────
 
 const ROLL_H = 0.55; // roll centre height above the floor-level module origin, m
-const moduleX: number[] = [];
 
 /** Heading along the vehicle (distance x from the nose), interpolated between module headings at their centres. */
-function headingAlong(state: TramState, x: number): number {
+function headingAlong(state: TramState, x: number, moduleX: readonly number[]): number {
   const ms = state.modules;
   if (!moduleX.length || moduleX.length !== ms.length) return ms[0]?.yaw ?? 0;
   let i = 0;
@@ -151,8 +150,8 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
   const { profile, layouts } = geo;
   const lv = profile.lv;
   const FL = spec.floorHeight;
+  const moduleX: number[] = [];
   {
-    moduleX.length = 0;
     let acc = 0;
     for (const L of spec.moduleLengths) {
       moduleX.push(acc + L / 2);
@@ -406,7 +405,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
       if (opts.trackYaw && state.bogies.length > k) yaw = opts.trackYaw(state.bogies[k]);
       // without track access: a module standing on a single bogie is aligned with the track at that bogie (core
       // articulation model), so only multi-bogie modules show a relative yaw
-      else yaw = bi.single ? m.yaw : headingAlong(state, bi.x);
+      else yaw = bi.single ? m.yaw : headingAlong(state, bi.x, moduleX);
       let d = yaw - m.yaw;
       d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
       bogies[k].root.rotation.y = Math.max(-0.25, Math.min(0.25, d));

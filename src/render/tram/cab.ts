@@ -9,6 +9,8 @@
 import {
   BoxGeometry,
   CanvasTexture,
+  CatmullRomCurve3,
+  TubeGeometry,
   ExtrudeGeometry,
   Shape,
   CylinderGeometry,
@@ -25,16 +27,21 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { TramControlState, TramState } from '../../core/contracts.ts';
-import { type ModuleLayout, noseFrame, type Profile, type Row } from './body.ts';
+import { archArc, type ModuleLayout, noseFrame, type Profile, type Row, thetaAtArc } from './body.ts';
 import { Bucket, type Buckets, mat, type Rect } from './geom.ts';
 import { lin } from './geom.ts';
 import { LAMP, PANEL } from './lamps.ts';
-import { NOSE } from './livery.ts';
+import { LIV, NOSE } from './livery.ts';
 import { ATLAS, CABDISP, DISP, type LabelName } from './textures.ts';
 
 const DESK = 0x2b2d31;
 const DESK_DARK = 0x1c1d20;
 const CAB_RISE = 0.25; // cab floor above saloon floor
+/** right armrest console (master controller): centre x, top height above the cab floor, z offset from the eye */
+const CON = { x: 0.5, top: 0.76, dz: -0.34, len: 0.62 };
+/** master controller pivot, relative to the console centre (z toward the desk) */
+const MC_DZ = -0.17;
+const MUSH = { x: 0.22, dz: -0.66 };
 
 export interface CabGeomOpts {
   cheap: boolean;
@@ -69,7 +76,7 @@ export function buildFront(p: Profile, lay: ModuleLayout, B: Buckets, _o: CabGeo
   const lv = p.lv;
   // amber LED destination sign: vertical box hanging behind the top of the raked windscreen
   const h = 0.17, w = 0.98;
-  const yD = lv.screenTop - 0.17;
+  const yD = lv.screenTop - 0.27;
   const zD = screenZ(p, lay, yD + h / 2) + 0.025;
   B.get('display').add(new PlaneGeometry(w - 0.04, h - 0.03), mat(0, yD, zD - 0.001, 0, Math.PI), { rect: DISP.front });
   B.get('plastic').add(new BoxGeometry(w, h, 0.07), mat(0, yD, zD + 0.035), { color: 0x0a0a0b });
@@ -202,17 +209,24 @@ export function buildCabStatic(p: Profile, lay: ModuleLayout, B: Buckets, o: Cab
       outer.push(pout);
     }
     const col = lin(0x2b2d31);
-    const uv = [ATLAS.desk[0] + 0.01, ATLAS.desk[1] + 0.01] as const;
+    const D0 = ATLAS.desk;
+    // fine-grain texture stretched once over the whole desk (the atlas region does not tile)
+    const z0d = lay.noseZ0 - NOSE.len;
+    const du = (x: number, z: number): [number, number] => {
+      const fx = Math.min(1, Math.max(0, (x + 1.35) / 2.7)), fz = Math.min(1, Math.max(0, (z - z0d) / 2.4));
+      return [D0[0] + 0.005 + (D0[2] - D0[0] - 0.01) * fx, D0[1] + 0.005 + (D0[3] - D0[1] - 0.01) * fz];
+    };
     for (const side of [-1, 1]) {
       const base = b.vertexCount;
       const fy = cf + 0.62;
       for (let k = 0; k <= NT; k++) {
         const a = inner[k], c = outer[k];
-        b.vert([a.x * side, a.y, a.z], [0, 1, 0], uv[0], uv[1], col, cab);
-        b.vert([c.x * side, c.y, c.z], [0, 1, 0], uv[0], uv[1], col, cab);
+        const ua = du(a.x * side, a.z), uc = du(c.x * side, c.z), uf = du(c.x * side, fy);
+        b.vert([a.x * side, a.y, a.z], [0, 1, 0], ua[0], ua[1], col, cab);
+        b.vert([c.x * side, c.y, c.z], [0, 1, 0], uc[0], uc[1], col, cab);
         // front face bottom
-        b.vert([c.x * side, fy, c.z + 0.06], [-(c.x - a.x) * side, 0, -(c.z - a.z)], uv[0], uv[1], col, cab);
-        b.vert([c.x * side, c.y, c.z], [-(c.x - a.x) * side, 0, -(c.z - a.z)], uv[0], uv[1], col, cab);
+        b.vert([c.x * side, fy, c.z + 0.06], [-(c.x - a.x) * side, 0, -(c.z - a.z)], uf[0], uf[1], col, cab);
+        b.vert([c.x * side, c.y, c.z], [-(c.x - a.x) * side, 0, -(c.z - a.z)], uc[0], uc[1], col, cab);
       }
       for (let k = 0; k < NT; k++) {
         const v0 = base + k * 4, v1 = base + (k + 1) * 4;
@@ -279,8 +293,10 @@ export function buildCabStatic(p: Profile, lay: ModuleLayout, B: Buckets, o: Cab
   I.add(new BoxGeometry(0.36, 0.5, 0.3), Lw.clone().multiply(mat(0, -0.27, 0.02)), { color: DESK, rect: ATLAS.desk, extra: cab });
 
   // right armrest console (master controller console)
-  const Rc = mat(0.47, cf + 0.72, eye.z - 0.12);
-  I.add(new RoundedBoxGeometry(0.22, 0.72, 0.62, 2, 0.03), Rc.clone().multiply(mat(0, -0.36, 0)), { color: DESK, rect: ATLAS.desk, extra: cab });
+  const Rc = mat(CON.x, cf + CON.top, eye.z + CON.dz);
+  I.add(new RoundedBoxGeometry(0.24, CON.top, CON.len, 2, 0.03), Rc.clone().multiply(mat(0, -CON.top / 2, 0)), { color: DESK, rect: ATLAS.desk, extra: cab });
+  // padded armrest behind the controller
+  I.add(new RoundedBoxGeometry(0.15, 0.06, 0.26, 2, 0.025), Rc.clone().multiply(mat(0.02, 0.03, 0.17)), { rect: ATLAS.seatNavy, extra: cab });
   panel(B, Rc, 0.2, 0.6, [
     null, null,
     null, null,
@@ -290,15 +306,57 @@ export function buildCabStatic(p: Profile, lay: ModuleLayout, B: Buckets, o: Cab
     { label: 'ARRÊT DEM.', lamp: LAMP.panel(PANEL.stopReq), color: 0x5a5020 },
   ], 2, pl, o.cheap);
   // master controller gate
-  P.add(new BoxGeometry(0.03, 0.004, 0.16), Rc.clone().multiply(mat(0, 0.002, -0.18)), { color: 0x050505 });
-  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(0.065, 0.002, -0.27, -Math.PI / 2)), { rect: ATLAS.label('TRACTION'), extra: cab });
-  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(0.065, 0.002, -0.09, -Math.PI / 2)), { rect: ATLAS.label('FREIN'), extra: cab });
+  // controller gate: raised bezel with a slot along the console, notch scale
+  I.add(new RoundedBoxGeometry(0.12, 0.03, 0.3, 2, 0.01), Rc.clone().multiply(mat(0, 0.012, MC_DZ)), { color: 0x16171a, rect: ATLAS.desk, extra: cab });
+  P.add(new BoxGeometry(0.022, 0.006, 0.24), Rc.clone().multiply(mat(0, 0.028, MC_DZ)), { color: 0x030303 });
+  for (let k = -5; k <= 5; k++) P.add(new BoxGeometry(0.018, 0.003, 0.004), Rc.clone().multiply(mat(0.04, 0.028, MC_DZ + k * 0.022)), { color: k === 0 ? 0xe8e8e8 : k < 0 ? 0x38c060 : 0xe08a2a });
+  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(-0.075, 0.03, MC_DZ - 0.1, -Math.PI / 2)), { rect: ATLAS.label('TRACTION'), extra: cab });
+  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(-0.075, 0.03, MC_DZ + 0.1, -Math.PI / 2)), { rect: ATLAS.label('FREIN'), extra: cab });
   // reverser key switch
-  P.add(new CylinderGeometry(0.025, 0.025, 0.01, 16), Rc.clone().multiply(mat(-0.05, 0.005, 0.04)), { color: 0x9a9da0 });
-  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(-0.05, 0.002, 0.08, -Math.PI / 2)), { rect: ATLAS.label('AR  0  AV'), extra: cab });
+  P.add(new CylinderGeometry(0.025, 0.025, 0.01, 16), Rc.clone().multiply(mat(-0.06, 0.005, 0.04)), { color: 0x9a9da0 });
+  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(-0.06, 0.002, 0.08, -Math.PI / 2)), { rect: ATLAS.label('AR  0  AV'), extra: cab });
   // emergency mushroom pod (front of console)
-  I.add(new RoundedBoxGeometry(0.14, 0.12, 0.12, 2, 0.02), mat(0.42, lv.screenBot - 0.06, eye.z - 0.52), { color: 0xd9b400, extra: cab });
-  I.add(new PlaneGeometry(0.07, 0.016), mat(0.42, lv.screenBot + 0.001, eye.z - 0.47, -Math.PI / 2), { rect: ATLAS.label('URGENCE'), extra: cab });
+  I.add(new RoundedBoxGeometry(0.12, 0.1, 0.12, 2, 0.02), mat(MUSH.x, lv.screenBot - 0.05, eye.z + MUSH.dz), { color: 0xd9b400, extra: cab });
+  I.add(new PlaneGeometry(0.07, 0.016), mat(MUSH.x, lv.screenBot + 0.001, eye.z + MUSH.dz + 0.05, -Math.PI / 2), { rect: ATLAS.label('URGENCE'), extra: cab });
+
+  // A-pillars and windscreen header: trim following the inside of the silver arch, plus the header above the glass
+  {
+    const tube = (pts: Vector3[], rad: number, col: number) => {
+      const c = new CatmullRomCurve3(pts);
+      I.add(new TubeGeometry(c, o.cheap ? 8 : 20, rad, o.cheap ? 5 : 8, false), null, { color: col, rect: ATLAS.desk, extra: cab });
+    };
+    for (const side of [-1, 1]) {
+      const pts: Vector3[] = [];
+      for (let k = 0; k <= 10; k++) {
+        const y = lv.screenBot - 0.05 + ((LIV.gTopY - 0.05 - (lv.screenBot - 0.05)) * k) / 10;
+        noseFrame(p, lay.noseZ0, y, thetaAtArc(p, y, archArc(p, y)), pos, n);
+        pos.addScaledVector(n, -0.1);
+        pts.push(new Vector3(pos.x * side, pos.y, pos.z));
+      }
+      tube(pts, 0.07, 0x26282c);
+    }
+    const hp: Vector3[] = [];
+    const yH = LIV.gTopY + 0.02;
+    const wA = archArc(p, yH);
+    for (let k = -8; k <= 8; k++) {
+      const w = (wA * k) / 8;
+      noseFrame(p, lay.noseZ0, yH, thetaAtArc(p, yH, Math.abs(w)), pos, n);
+      pos.addScaledVector(n, -0.1);
+      hp.push(new Vector3(pos.x * Math.sign(w || 1), pos.y, pos.z));
+    }
+    tube(hp, 0.06, 0x26282c);
+  }
+
+  // foot area: kick panel under the desk, footrest with the gong pedal and the dead-man pedal
+  {
+    const zk = eye.z - 0.72;
+    I.add(new BoxGeometry(1.3, 0.62, 0.03), mat(0, cf + 0.31, zk), { color: DESK_DARK, rect: ATLAS.desk, extra: cab });
+    I.add(new BoxGeometry(0.9, 0.04, 0.32), mat(0, cf + 0.09, zk + 0.18, 0.5), { color: 0x2a2b2e, rect: ATLAS.desk, extra: cab });
+    for (const [x, col] of [[-0.18, 0x3a3b3e], [0.17, 0x3a3b3e]] as const) {
+      I.add(new RoundedBoxGeometry(0.11, 0.025, 0.2, 2, 0.008), mat(x, cf + 0.15, zk + 0.2, 0.55), { color: col, extra: cab });
+      for (let k = 0; k < 4; k++) P.add(new BoxGeometry(0.09, 0.004, 0.006), mat(x, cf + 0.165 - k * 0.022, zk + 0.13 + k * 0.04, 0.55), { color: 0x151516 });
+    }
+  }
 
   // A-pillar camera monitors (housing; screens are rig parts)
   for (const s of [-1, 1]) {
@@ -407,15 +465,18 @@ export function createCabRig(p: Profile, lay: ModuleLayout, M: CabRigMats, cheap
   };
   // master controller: pivot in the console gate, lever + handle with dead-man button
   const master = new Group();
-  master.position.set(0.47, cf + 0.72, eye.z - 0.12 - 0.18);
+  master.position.set(CON.x, cf + CON.top + 0.01, eye.z + CON.dz + MC_DZ);
   const lever = new Mesh(
     build((b) => {
-      b.add(new CylinderGeometry(0.011, 0.013, 0.12, 12), mat(0, 0.06, 0), { color: 0x2a2a2a });
-      b.add(new RoundedBoxGeometry(0.06, 0.09, 0.08, 3, 0.025), mat(0, 0.14, 0.005, -0.15), { color: 0x151515 });
+      b.add(new CylinderGeometry(0.03, 0.034, 0.025, 16), mat(0, 0.015, 0), { color: 0x1a1a1a }); // boot
+      b.add(new CylinderGeometry(0.01, 0.012, 0.1, 12), mat(0, 0.07, 0), { color: 0x9a9ea2 });
+      // grip with a forward lip (Urbos style), dead-man collar under it
+      b.add(new RoundedBoxGeometry(0.055, 0.06, 0.075, 3, 0.022), mat(0, 0.145, -0.004, -0.18), { color: 0x141414 });
+      b.add(new RoundedBoxGeometry(0.062, 0.016, 0.036, 2, 0.007), mat(0, 0.18, -0.033, -0.3), { color: 0x202020 });
     }),
     M.plastic,
   );
-  const dm = new Mesh(build((b) => b.add(new CylinderGeometry(0.015, 0.015, 0.012, 16), mat(0, 0.19, 0.0), { color: 0xd8b400 })), M.plastic);
+  const dm = new Mesh(build((b) => b.add(new CylinderGeometry(0.019, 0.019, 0.012, 20), mat(0, 0.112, 0.0), { color: 0xd8b400 })), M.plastic);
   master.add(lever, dm);
   root.add(master);
   // emergency mushroom
@@ -426,7 +487,7 @@ export function createCabRig(p: Profile, lay: ModuleLayout, M: CabRigMats, cheap
     }),
     M.plastic,
   );
-  mush.position.set(0.42, lv.screenBot + 0.005, eye.z - 0.55);
+  mush.position.set(MUSH.x, lv.screenBot + 0.005, eye.z + MUSH.dz);
   root.add(mush);
   // reverser key
   const key = new Mesh(
@@ -436,7 +497,7 @@ export function createCabRig(p: Profile, lay: ModuleLayout, M: CabRigMats, cheap
     }),
     M.metal,
   );
-  key.position.set(0.47 - 0.05, cf + 0.72 + 0.008, eye.z - 0.12 + 0.04);
+  key.position.set(CON.x - 0.06, cf + CON.top + 0.008, eye.z + CON.dz + 0.04);
   root.add(key);
   // rotary knobs (headlights, wiper) on the slope panel
   const hoodZ = eye.z - 0.6, hoodY = lv.screenBot + 0.06;
@@ -488,8 +549,8 @@ export function createCabRig(p: Profile, lay: ModuleLayout, M: CabRigMats, cheap
     eye,
     update(c: TramControlState, s: TramState) {
       const m = s.emergencyApplied || c.emergency ? -1.15 : c.master;
-      master.rotation.x = -0.42 * m;
-      dm.position.y = c.deadman ? -0.004 : 0;
+      master.rotation.x = -0.5 * m;
+      dm.position.y = c.deadman ? -0.008 : 0;
       mush.position.y = lv.screenBot + 0.005 - (c.emergency ? 0.008 : 0);
       key.rotation.y = c.reverser * 0.7;
       knobs[0].rotation.y = -(c.headlights - 1) * 0.7;
