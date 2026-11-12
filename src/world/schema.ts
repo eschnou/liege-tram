@@ -44,6 +44,12 @@ export interface TrackData {
   points_s: number[];
   /** True where the track is shared with road traffic. */
   streetRunning: { s0: number; s1: number }[];
+  /**
+   * Ranges equipped with overhead wire (OSM electrified=contact_line). Liège T1 has catenary-free sections
+   * run on battery (pantograph lowered), so the gaps matter: no poles/wires there, pantograph down.
+   * Absent = wired everywhere.
+   */
+  catenary?: { s0: number; s1: number }[];
 }
 
 export interface StationData {

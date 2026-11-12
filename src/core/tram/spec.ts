@@ -16,7 +16,7 @@ export const URBOS_LIEGE: TramSpec = {
   floorHeight: 0.35,
   gauge: 1.435,
   wheelDiameter: 0.59,
-  emptyMass: 60_000,
+  emptyMass: 64_000,
   maxPassengers: 310,
   maxSpeed: 70 / 3.6,
   maxPower: 720_000,
