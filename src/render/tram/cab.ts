@@ -1,0 +1,510 @@
+/**
+ * Driver's cab (CAF Urbos layout as documented in docs/reference/vehicle.md §5): raised cab floor, low curved
+ * dark-grey desk following the windscreen, central instrument hood with two TFT displays, labelled backlit
+ * pushbutton rows (centre + left wing), right-hand armrest console with the combined traction/brake master
+ * controller, red emergency mushroom and reverser key, A-pillar camera monitors, roller sun blind, driver's
+ * seat, glazed bulkhead with the cab door. Also the exterior front lamps and the LED destination sign
+ * (shared by both variants).
+ */
+import {
+  BoxGeometry,
+  CanvasTexture,
+  ExtrudeGeometry,
+  Shape,
+  CylinderGeometry,
+  Group,
+  type Material,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  SphereGeometry,
+  SRGBColorSpace,
+  type Texture,
+  Vector3,
+} from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import type { TramControlState, TramState } from '../../core/contracts.ts';
+import { type ModuleLayout, noseFrame, type Profile, type Row } from './body.ts';
+import { Bucket, type Buckets, mat, type Rect } from './geom.ts';
+import { lin } from './geom.ts';
+import { LAMP, PANEL } from './lamps.ts';
+import { ATLAS, CABDISP, DISP, type LabelName } from './textures.ts';
+
+const DESK = 0x2b2d31;
+const DESK_DARK = 0x1c1d20;
+const CAB_RISE = 0.25; // cab floor above saloon floor
+
+export interface CabGeomOpts {
+  cheap: boolean;
+  end: 0 | 1;
+}
+
+/** Orientation matrix whose local +Y is `n` and local −Z faces roughly `fwd`. */
+function frameAt(pos: Vector3, n: Vector3, fwdHint = new Vector3(0, 0, -1)): Matrix4 {
+  const y = n.clone().normalize();
+  const x = Math.abs(y.y) < 0.9 ? new Vector3().crossVectors(new Vector3(0, 1, 0), y).normalize() : new Vector3().crossVectors(y, fwdHint).normalize();
+  if (x.lengthSq() < 1e-6) x.set(1, 0, 0);
+  const z = new Vector3().crossVectors(x, y).normalize();
+  return new Matrix4().makeBasis(x, y, z).setPosition(pos);
+}
+
+/** Eye point (build frame, above rail). */
+export function cabEyePoint(p: Profile, lay: ModuleLayout): Vector3 {
+  return new Vector3(0, p.lv.FL + CAB_RISE + 1.22, lay.noseZ0 - 1.48 + 1.4);
+}
+
+// ───────────────────────── exterior front: lamps, LED sign, fleet number ─────────────────────────
+
+export function buildFront(p: Profile, lay: ModuleLayout, B: Buckets, o: CabGeomOpts): void {
+  const lv = p.lv;
+  const pos = new Vector3(), n = new Vector3();
+  const L = B.get('lamp');
+  const seg = o.cheap ? 10 : 20;
+  for (const side of [0, 1]) {
+    const sx = side === 1 ? 1 : -1;
+    const put = (y: number, th: number, g: import('three').BufferGeometry, color: number, id: number, out = 0.004) => {
+      noseFrame(p, lay.noseZ0, y, th, pos, n);
+      pos.addScaledVector(n, out);
+      pos.x *= sx;
+      n.x *= sx;
+      L.add(g, frameAt(pos, n), { color, extra: [0, 0, id, 0] });
+    };
+    // strip bending up at the corners (small vertical LED bars)
+    for (let k = 0; k < 4; k++) put(lv.strip1 + 0.02 + k * 0.045, p.thetaB + 0.035, new BoxGeometry(0.03, 0.006, 0.05), 0x3a1418, LAMP.strip(o.end));
+    // headlamp cluster: dipped (round) + main (round), indicator (amber bar)
+    put(lv.strip1 + 0.1, p.thetaB + 0.12, new RoundedBoxGeometry(0.17, 0.01, 0.045, 1, 0.006), 0x4a4e54, LAMP.head(o.end, side));
+    put(lv.strip1 + 0.1, p.thetaB + 0.27, new RoundedBoxGeometry(0.1, 0.01, 0.04, 1, 0.006), 0x4a4e54, LAMP.main(o.end, side));
+    put(lv.strip1 + 0.21, p.thetaB + 0.06, new BoxGeometry(0.09, 0.008, 0.028), 0x5a3a10, LAMP.ind(o.end, side));
+    // black bezel behind the lamps
+    noseFrame(p, lay.noseZ0, lv.strip1 + 0.1, p.thetaB + 0.2, pos, n);
+    pos.addScaledVector(n, 0.001);
+    pos.x *= sx;
+    n.x *= sx;
+    B.get('plastic').add(new RoundedBoxGeometry(0.36, 0.006, 0.08, 2, 0.015), frameAt(pos, n), { color: 0x050506 });
+  }
+  // LED destination sign behind the top of the windscreen
+  const yD = lv.screenTop - 0.2;
+  noseFrame(p, lay.noseZ0, yD, Math.PI / 2, pos, n);
+  const dPos = pos.clone().addScaledVector(n, -0.11);
+  const dm = frameAt(dPos, n).multiply(mat(0, 0, 0, -Math.PI / 2));
+  B.get('display').add(new PlaneGeometry(0.82, 0.13), dm.clone().multiply(mat(0, 0, 0.002)), { rect: DISP.front });
+  B.get('plastic').add(new BoxGeometry(0.9, 0.18, 0.08), dm.clone().multiply(mat(0, 0, -0.042)), { color: 0x0a0a0b });
+  // fleet number, white numerals top right of the windscreen (behind the glass on the black band)
+  noseFrame(p, lay.noseZ0, yD + 0.02, Math.PI / 2 - 0.42, pos, n);
+  pos.addScaledVector(n, -0.03);
+  B.get('decal').add(new PlaneGeometry(0.2, 0.1), frameAt(pos, n).multiply(mat(0, 0, 0, -Math.PI / 2)), { rect: DISP.fleet });
+}
+
+/** Side marker / indicator repeaters near the module ends, low on the body (all modules). */
+export function buildSideMarkers(p: Profile, lay: ModuleLayout, B: Buckets): void {
+  const lv = p.lv;
+  const r: Row = { s: 0, x: 0, y: 0, nx: 0, ny: 0, b: 0 };
+  const y = lv.skirtTop + 0.09;
+  p.atY(y, r);
+  const zs = lay.kind === 'cab' ? [lay.z1 - 0.35] : [lay.z0 + 0.3, lay.z1 - 0.3];
+  for (const z of zs)
+    for (const s of [-1, 1]) B.get('lamp').add(new BoxGeometry(0.01, 0.035, 0.09), mat(s * (r.x + 0.003), y, z), { color: 0x5a3a10, extra: [0, 0, LAMP.sideInd(s > 0 ? 1 : 0), 0] });
+}
+
+// ───────────────────────── static cab interior ─────────────────────────
+
+interface Btn {
+  label: LabelName;
+  lamp: number;
+  color: number; // unlit cap colour
+  round?: boolean;
+}
+
+/** Buttons on a planar panel; panel local frame: +Y normal, +X right, −Z away from the driver. */
+function panel(B: Buckets, M: Matrix4, w: number, d: number, btns: (Btn | null)[], cols: number, panelLamps: boolean, cheap: boolean): void {
+  const I = B.get('interior');
+  I.add(new BoxGeometry(w, 0.02, d), M.clone().multiply(mat(0, -0.01, 0)), { color: DESK, rect: ATLAS.desk, extra: [0, 0, 1, 0] });
+  const rows = Math.ceil(btns.length / cols);
+  const cw = w / cols, rh = d / rows;
+  btns.forEach((b, i) => {
+    if (!b) return;
+    const cx = -w / 2 + cw * (i % cols + 0.5);
+    const cz = -d / 2 + rh * (Math.floor(i / cols) + 0.42);
+    const seg = cheap ? 10 : 18;
+    B.get('plastic').add(new CylinderGeometry(0.019, 0.021, 0.008, seg), M.clone().multiply(mat(cx, 0.004, cz)), { color: 0x111214 });
+    const cap = b.round === false ? new RoundedBoxGeometry(0.026, 0.012, 0.026, 1, 0.004) : new CylinderGeometry(0.0135, 0.0135, 0.012, seg);
+    B.get(panelLamps ? 'lamp' : 'plastic').add(cap, M.clone().multiply(mat(cx, 0.01, cz)), { color: b.color, extra: [0, 0, panelLamps ? b.lamp : 0, 0] });
+    // label plate under the button
+    const lab = ATLAS.label(b.label);
+    I.add(new PlaneGeometry(Math.min(cw * 0.95, 0.07), 0.016), M.clone().multiply(mat(cx, 0.0015, cz + rh * 0.36, -Math.PI / 2)), { rect: lab, color: 0xffffff, extra: [0, 0, 1, 0] });
+  });
+}
+
+export function buildCabStatic(p: Profile, lay: ModuleLayout, B: Buckets, o: CabGeomOpts): void {
+  const lv = p.lv;
+  const I = B.get('interior');
+  const P = B.get('plastic');
+  const pl = o.end === 0;
+  const cf = lv.FL + CAB_RISE;
+  const zBulk = lay.bulkhead;
+  const r: Row = { s: 0, x: 0, y: 0, nx: 0, ny: 0, b: 0 };
+  const xIn = (y: number) => p.atY(y, r).x - 0.07;
+  const cab = [0, 0, 1, 0] as const;
+  const pos = new Vector3(), n = new Vector3();
+
+  // raised floor following the nose plan
+  {
+    const sh = new Shape();
+    const pts: [number, number][] = [];
+    const NT = 16;
+    for (let k = 0; k <= NT; k++) {
+      const th = Math.PI / 2 - (Math.PI / 2 * k) / NT;
+      noseFrame(p, lay.noseZ0, cf, th, pos, n);
+      pos.addScaledVector(n, -0.075);
+      pts.push([Math.max(0, pos.x), pos.z]);
+    }
+    pts.push([xIn(cf) - 0.005, zBulk]);
+    const all = [...pts, ...[...pts].reverse().map(([x, z]) => [-x, z] as [number, number])];
+    sh.moveTo(all[0][0], -all[0][1]);
+    for (const q of all.slice(1)) sh.lineTo(q[0], -q[1]);
+    const g = new ExtrudeGeometry(sh, { depth: CAB_RISE, bevelEnabled: false, curveSegments: 1 });
+    I.add(g, mat(0, lv.FL, 0, -Math.PI / 2), { color: 0x26272a, extra: cab });
+  }
+
+  // desk: curved top following the windscreen (grid over θ), front face down to the knee
+  {
+    const top = lv.screenBot - 0.02;
+    const NT = o.cheap ? 8 : 18;
+    const ths: number[] = [];
+    for (let k = 0; k <= NT; k++) ths.push(Math.PI / 2 - ((Math.PI / 2 - (p.thetaA - 0.05)) * k) / NT);
+    const b = new Bucket();
+    const inner: Vector3[] = [], outer: Vector3[] = [];
+    for (const th of ths) {
+      noseFrame(p, lay.noseZ0, top, th, pos, n);
+      const pin = pos.clone().addScaledVector(n, -0.08);
+      pin.y = top;
+      // depth toward the driver: deep in the centre, shallower on the wings
+      const depth = 0.42 + 0.3 * Math.pow(Math.sin(th), 3);
+      const hn = new Vector3(n.x, 0, n.z).normalize();
+      const pout = pin.clone().addScaledVector(hn, -depth);
+      pout.y = top - 0.04;
+      inner.push(pin);
+      outer.push(pout);
+    }
+    const col = lin(0x2b2d31);
+    const uv = [ATLAS.desk[0] + 0.01, ATLAS.desk[1] + 0.01] as const;
+    for (const side of [-1, 1]) {
+      const base = b.vertexCount;
+      const fy = cf + 0.62;
+      for (let k = 0; k <= NT; k++) {
+        const a = inner[k], c = outer[k];
+        b.vert([a.x * side, a.y, a.z], [0, 1, 0], uv[0], uv[1], col, cab);
+        b.vert([c.x * side, c.y, c.z], [0, 1, 0], uv[0], uv[1], col, cab);
+        // front face bottom
+        b.vert([c.x * side, fy, c.z + 0.06], [-(c.x - a.x) * side, 0, -(c.z - a.z)], uv[0], uv[1], col, cab);
+        b.vert([c.x * side, c.y, c.z], [-(c.x - a.x) * side, 0, -(c.z - a.z)], uv[0], uv[1], col, cab);
+      }
+      for (let k = 0; k < NT; k++) {
+        const v0 = base + k * 4, v1 = base + (k + 1) * 4;
+        if (side > 0) {
+          b.quad(v0, v0 + 1, v1 + 1, v1);
+          b.quad(v0 + 3, v0 + 2, v1 + 2, v1 + 3);
+        } else {
+          b.quad(v0, v1, v1 + 1, v0 + 1);
+          b.quad(v0 + 3, v1 + 3, v1 + 2, v0 + 2);
+        }
+      }
+    }
+    // fix normals of the front face: recompute from geometry
+    I.merge(b, null);
+  }
+
+  // central instrument hood with two displays (tilted toward the driver)
+  const eye = cabEyePoint(p, lay);
+  const hoodZ = eye.z - 0.6, hoodY = lv.screenBot + 0.06;
+  const tilt = -0.95; // display plane tilt (rad from vertical, facing up/back)
+  const H = mat(0, hoodY, hoodZ, tilt);
+  I.add(new RoundedBoxGeometry(0.66, 0.24, 0.1, 2, 0.02), H.clone().multiply(mat(0, 0, -0.03)), { color: DESK_DARK, rect: ATLAS.desk, extra: cab });
+  I.add(new BoxGeometry(0.7, 0.03, 0.14), H.clone().multiply(mat(0, 0.13, 0.0, 0.3)), { color: DESK_DARK, rect: ATLAS.desk, extra: cab }); // anti-glare visor
+  const D = B.get('cabDisplay');
+  D.add(new PlaneGeometry(0.3, 0.2), H.clone().multiply(mat(-0.163, 0, 0.022)), { rect: CABDISP.main });
+  D.add(new PlaneGeometry(0.3, 0.2), H.clone().multiply(mat(0.163, 0, 0.022)), { rect: CABDISP.aux });
+  P.add(new BoxGeometry(0.004, 0.2, 0.004), H.clone().multiply(mat(0, 0, 0.024)), { color: 0x0a0a0a });
+
+  // button row under the displays (centre slope)
+  const C = mat(0, hoodY - 0.12, hoodZ + 0.17, 0.42);
+  panel(B, C, 0.6, 0.11, [
+    { label: 'GONG', lamp: LAMP.panel(PANEL.bell), color: 0x5a5020 },
+    { label: 'SABLE', lamp: LAMP.panel(PANEL.sand), color: 0x5a5020 },
+    { label: 'FREIN RAIL', lamp: LAMP.panel(PANEL.trackBrake), color: 0x5a5020 },
+    { label: 'PANTO', lamp: LAMP.panel(PANEL.pantoUp), color: 0x204a28 },
+    { label: 'ÉCL. SALLE', lamp: LAMP.panel(PANEL.saloon), color: 0x204a28 },
+    { label: 'ÉCL. CABINE', lamp: LAMP.panel(PANEL.cab), color: 0x204a28 },
+    { label: 'DÉTRESSE', lamp: LAMP.panel(PANEL.hazard), color: 0x5a1a14 },
+    { label: 'KLAXON', lamp: LAMP.panel(PANEL.horn), color: 0x5a5020 },
+  ], 8, pl, o.cheap);
+  // knob labels (rotary switches FEUX / ESSUIE-GL. are rig parts)
+  panel(B, mat(0, hoodY - 0.175, hoodZ + 0.3, 0.3), 0.34, 0.07, [null, null], 2, pl, o.cheap);
+  for (const [k, name] of [[-1, 'FEUX'], [1, 'ESSUIE-GL.']] as const) {
+    I.add(new PlaneGeometry(0.07, 0.016), mat(k * 0.085, hoodY - 0.17, hoodZ + 0.33, 0.3 - Math.PI / 2), { rect: ATLAS.label(name), extra: cab });
+    I.add(new PlaneGeometry(0.06, 0.014), mat(k * 0.085, hoodY - 0.163, hoodZ + 0.268, 0.3 - Math.PI / 2), { rect: ATLAS.label('0   1   2'), extra: cab });
+  }
+
+  // left wing panel: doors + indicators + status lamps
+  const Lw = new Matrix4().makeRotationY(0.62).premultiply(mat(-0.5, lv.screenBot - 0.09, eye.z - 0.36)).multiply(mat(0, 0, 0, 0.3));
+  panel(B, Lw, 0.36, 0.27, [
+    { label: 'PORTES G', lamp: LAMP.panel(PANEL.doorL), color: 0x204a28 },
+    { label: 'PORTES D', lamp: LAMP.panel(PANEL.doorR), color: 0x204a28 },
+    { label: 'FERMETURE', lamp: LAMP.panel(PANEL.doorClose), color: 0x5a5020 },
+    { label: 'CLIGNO G', lamp: LAMP.panel(PANEL.indL), color: 0x204a28, round: false },
+    { label: 'CLIGNO D', lamp: LAMP.panel(PANEL.indR), color: 0x204a28, round: false },
+    { label: 'DÉBLOCAGE', lamp: LAMP.panel(PANEL.stopReq), color: 0x5a5020 },
+    { label: 'PORTES', lamp: LAMP.panel(PANEL.doorsOk), color: 0x204a28, round: false },
+    { label: 'LIGNE', lamp: LAMP.panel(PANEL.line), color: 0x204a28, round: false },
+    { label: 'BATTERIE', lamp: LAMP.panel(PANEL.battery), color: 0x5a5020, round: false },
+    { label: 'DÉFAUT', lamp: LAMP.panel(PANEL.fault), color: 0x5a1a14, round: false },
+    { label: 'VEILLE', lamp: LAMP.panel(PANEL.vigilance), color: 0x5a1a14, round: false },
+    { label: 'ESSAI LAMPES', lamp: LAMP.panel(PANEL.headlights), color: 0x204a28 },
+  ], 3, pl, o.cheap);
+  I.add(new BoxGeometry(0.36, 0.5, 0.3), Lw.clone().multiply(mat(0, -0.27, 0.02)), { color: DESK, rect: ATLAS.desk, extra: cab });
+
+  // right armrest console (master controller console)
+  const Rc = mat(0.47, cf + 0.72, eye.z - 0.12);
+  I.add(new RoundedBoxGeometry(0.22, 0.72, 0.62, 2, 0.03), Rc.clone().multiply(mat(0, -0.36, 0)), { color: DESK, rect: ATLAS.desk, extra: cab });
+  panel(B, Rc, 0.2, 0.6, [
+    null, null,
+    null, null,
+    { label: 'FREIN PARC', lamp: LAMP.panel(PANEL.parkBrake), color: 0x5a5020 },
+    { label: 'RADIO', lamp: LAMP.panel(PANEL.reverser), color: 0x204a28 },
+    { label: 'CAMÉRAS', lamp: LAMP.panel(PANEL.reverser), color: 0x204a28 },
+    { label: 'ARRÊT DEM.', lamp: LAMP.panel(PANEL.stopReq), color: 0x5a5020 },
+  ], 2, pl, o.cheap);
+  // master controller gate
+  P.add(new BoxGeometry(0.03, 0.004, 0.16), Rc.clone().multiply(mat(0, 0.002, -0.18)), { color: 0x050505 });
+  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(0.065, 0.002, -0.27, -Math.PI / 2)), { rect: ATLAS.label('TRACTION'), extra: cab });
+  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(0.065, 0.002, -0.09, -Math.PI / 2)), { rect: ATLAS.label('FREIN'), extra: cab });
+  // reverser key switch
+  P.add(new CylinderGeometry(0.025, 0.025, 0.01, 16), Rc.clone().multiply(mat(-0.05, 0.005, 0.04)), { color: 0x9a9da0 });
+  I.add(new PlaneGeometry(0.07, 0.016), Rc.clone().multiply(mat(-0.05, 0.002, 0.08, -Math.PI / 2)), { rect: ATLAS.label('AR  0  AV'), extra: cab });
+  // emergency mushroom pod (front of console)
+  I.add(new RoundedBoxGeometry(0.14, 0.12, 0.12, 2, 0.02), mat(0.42, lv.screenBot - 0.06, eye.z - 0.52), { color: 0xd9b400, extra: cab });
+  I.add(new PlaneGeometry(0.07, 0.016), mat(0.42, lv.screenBot + 0.001, eye.z - 0.47, -Math.PI / 2), { rect: ATLAS.label('URGENCE'), extra: cab });
+
+  // A-pillar camera monitors (housing; screens are rig parts)
+  for (const s of [-1, 1]) {
+    const m = monitorFrame(p, lay, s);
+    P.add(new RoundedBoxGeometry(0.21, 0.15, 0.04, 2, 0.01), m.clone().multiply(mat(0, 0, -0.022)), { color: 0x111214 });
+    P.add(new CylinderGeometry(0.012, 0.012, 0.12, 8), m.clone().multiply(mat(0, -0.1, -0.04)), { color: 0x222222 });
+  }
+
+  // roller sun blind (housing + partly lowered light-grey blind)
+  {
+    const yb = lv.screenTop - 0.03;
+    noseFrame(p, lay.noseZ0, yb, Math.PI / 2, pos, n);
+    const m = frameAt(pos.clone().addScaledVector(n, -0.2), n).multiply(mat(0, 0, 0, -Math.PI / 2));
+    P.add(new CylinderGeometry(0.035, 0.035, 1.5, 12), m.clone().multiply(mat(0, 0, -0.02, 0, 0, Math.PI / 2)), { color: 0x2a2b2e });
+    P.add(new PlaneGeometry(1.42, 0.22), m.clone().multiply(mat(0, -0.12, 0.0, 0.18)), { color: 0x9a9ca0 });
+    P.add(new PlaneGeometry(1.42, 0.22), m.clone().multiply(mat(0, -0.12, -0.001, 0.18, Math.PI)), { color: 0x9a9ca0 });
+  }
+
+  // driver's seat (grey fabric, pedestal)
+  {
+    const S = mat(0, cf, eye.z + 0.2);
+    I.add(new CylinderGeometry(0.06, 0.12, 0.3, 14), S.clone().multiply(mat(0, 0.15, 0)), { color: 0x1a1b1d, extra: cab });
+    I.add(new RoundedBoxGeometry(0.5, 0.11, 0.5, 2, 0.04), S.clone().multiply(mat(0, 0.38, -0.02)), { rect: ATLAS.seatNavy, extra: cab });
+    I.add(new RoundedBoxGeometry(0.5, 0.66, 0.11, 2, 0.04), S.clone().multiply(mat(0, 0.8, 0.25, -0.16)), { rect: ATLAS.seatNavy, extra: cab });
+    I.add(new RoundedBoxGeometry(0.3, 0.2, 0.1, 2, 0.04), S.clone().multiply(mat(0, 1.25, 0.33, -0.12)), { rect: ATLAS.seatNavy, extra: cab });
+    I.add(new RoundedBoxGeometry(0.08, 0.05, 0.36, 1, 0.02), S.clone().multiply(mat(-0.3, 0.62, 0.02)), { color: 0x1a1b1d, extra: cab });
+  }
+
+  // cab dome light
+  B.get('lamp').add(new CylinderGeometry(0.09, 0.1, 0.02, 20), mat(0, p.atY(lv.roof - 0.25, r).y - 0.12, eye.z + 0.35), { color: 0xd8d8d8, extra: [0, 0, pl ? LAMP.cabDome : LAMP.cabDome, 0] });
+
+  // bulkhead: cab side dark, saloon side white, cab door (right) with glass upper part
+  {
+    const yTop = lv.ceil + 0.12;
+    const xw = xIn(lv.FL + 1.2);
+    const doorX0 = 0.12, doorX1 = 0.86;
+    const wall = (x0: number, x1: number, y0: number, y1: number) => {
+      I.add(new BoxGeometry(x1 - x0, y1 - y0, 0.04), mat((x0 + x1) / 2, (y0 + y1) / 2, zBulk), { color: 0xe8e6df, extra: [0, 0, 0, 0] });
+      I.add(new PlaneGeometry(x1 - x0, y1 - y0), mat((x0 + x1) / 2, (y0 + y1) / 2, zBulk - 0.021, 0, Math.PI), { color: 0x3a3c40, extra: cab });
+    };
+    wall(-xw, doorX0, lv.FL, yTop);
+    wall(doorX1, xw, lv.FL, yTop);
+    wall(doorX0, doorX1, lv.FL + 2.0, yTop);
+    // glazed panel left of the door (upper half glass like the production partition)
+    // door leaf
+    const dz = zBulk + 0.005;
+    I.add(new BoxGeometry(doorX1 - doorX0 - 0.02, 0.95, 0.035), mat((doorX0 + doorX1) / 2, cf + 0.475 - CAB_RISE * 0.5, dz), { color: 0xdcdcd8 });
+    const fr = (x0: number, x1: number, y0: number, y1: number) => I.add(new BoxGeometry(x1 - x0, y1 - y0, 0.04), mat((x0 + x1) / 2, (y0 + y1) / 2, dz), { color: 0x3c3e42 });
+    const gy0 = lv.FL + 1.08, gy1 = lv.FL + 1.98;
+    fr(doorX0 + 0.01, doorX0 + 0.06, gy0, gy1);
+    fr(doorX1 - 0.06, doorX1 - 0.01, gy0, gy1);
+    fr(doorX0 + 0.01, doorX1 - 0.01, gy1, lv.FL + 2.0);
+    B.get('glass').add(new PlaneGeometry(doorX1 - doorX0 - 0.12, gy1 - gy0), mat((doorX0 + doorX1) / 2, (gy0 + gy1) / 2, dz));
+    P.add(new BoxGeometry(0.025, 0.14, 0.05), mat(doorX0 + 0.1, lv.FL + 1.02, dz + 0.04), { color: 0x9a9da0 });
+    // PIS screen + module plate on the saloon side
+    I.add(new BoxGeometry(0.95, 0.31, 0.06), mat(-0.25, lv.ceil - 0.05, zBulk + 0.05), { color: 0xdedfe0 });
+    B.get('display').add(new PlaneGeometry(0.86, 0.26), mat(-0.25, lv.ceil - 0.05, zBulk + 0.081), { rect: DISP.pis });
+    B.get('decal').add(new PlaneGeometry(0.22, 0.11), mat(-0.95 + 0.25, lv.FL + 1.75, zBulk + 0.025), { rect: DISP.module });
+    I.add(new PlaneGeometry(0.16, 0.16), mat(-0.95 + 0.25, lv.FL + 1.5, zBulk + 0.025), { rect: ATLAS.sticker });
+  }
+}
+
+/** A-pillar monitor frame (screen plane at local z = 0 facing +Z toward the driver). */
+function monitorFrame(p: Profile, lay: ModuleLayout, side: number): Matrix4 {
+  const eye = cabEyePoint(p, lay);
+  const pos = new Vector3(), n = new Vector3();
+  noseFrame(p, lay.noseZ0, p.lv.screenBot + 0.26, p.thetaB - 0.02, pos, n);
+  pos.addScaledVector(n, -0.2);
+  pos.x *= side;
+  const look = new Vector3().subVectors(eye, pos).normalize();
+  const m = new Matrix4().lookAt(new Vector3(0, 0, 0), look.clone().negate(), new Vector3(0, 1, 0));
+  m.setPosition(pos);
+  return m;
+}
+
+// ───────────────────────── cab rig (moving parts) ─────────────────────────
+
+export interface CabRig {
+  root: Group;
+  meshes: number;
+  eye: Vector3;
+  update(c: TramControlState, s: TramState, dt: number): void;
+  setMirrorTextures(left: Texture, right: Texture): void;
+  dispose(): void;
+}
+
+export interface CabRigMats {
+  interior: Material;
+  plastic: Material;
+  metal: Material;
+  stainless: Material;
+  lamp: Material;
+}
+
+export function createCabRig(p: Profile, lay: ModuleLayout, M: CabRigMats, cheap: boolean): CabRig {
+  const lv = p.lv;
+  const root = new Group();
+  root.name = 'cab-rig';
+  const eye = cabEyePoint(p, lay);
+  const cf = lv.FL + CAB_RISE;
+  const seg = cheap ? 12 : 24;
+  const build = (fn: (b: Bucket) => void) => {
+    const b = new Bucket();
+    fn(b);
+    return b.build();
+  };
+  // master controller: pivot in the console gate, lever + handle with dead-man button
+  const master = new Group();
+  master.position.set(0.47, cf + 0.72, eye.z - 0.12 - 0.18);
+  const lever = new Mesh(
+    build((b) => {
+      b.add(new CylinderGeometry(0.011, 0.013, 0.12, 12), mat(0, 0.06, 0), { color: 0x2a2a2a });
+      b.add(new RoundedBoxGeometry(0.06, 0.09, 0.08, 3, 0.025), mat(0, 0.14, 0.005, -0.15), { color: 0x151515 });
+    }),
+    M.plastic,
+  );
+  const dm = new Mesh(build((b) => b.add(new CylinderGeometry(0.015, 0.015, 0.012, 16), mat(0, 0.19, 0.0), { color: 0xd8b400 })), M.plastic);
+  master.add(lever, dm);
+  root.add(master);
+  // emergency mushroom
+  const mush = new Mesh(
+    build((b) => {
+      b.add(new SphereGeometry(0.036, seg, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(0, 0.012, 0, 0, 0, 0, 1, 0.55, 1), { color: 0xc8140f });
+      b.add(new CylinderGeometry(0.016, 0.016, 0.03, 12), mat(0, -0.004, 0), { color: 0x101010 });
+    }),
+    M.plastic,
+  );
+  mush.position.set(0.42, lv.screenBot + 0.005, eye.z - 0.55);
+  root.add(mush);
+  // reverser key
+  const key = new Mesh(
+    build((b) => {
+      b.add(new BoxGeometry(0.008, 0.035, 0.03), mat(0, 0.02, 0), { color: 0xb0b4b8 });
+      b.add(new BoxGeometry(0.03, 0.02, 0.008), mat(0, 0.045, 0), { color: 0x202020 });
+    }),
+    M.metal,
+  );
+  key.position.set(0.47 - 0.05, cf + 0.72 + 0.008, eye.z - 0.12 + 0.04);
+  root.add(key);
+  // rotary knobs (headlights, wiper) on the slope panel
+  const hoodZ = eye.z - 0.6, hoodY = lv.screenBot + 0.06;
+  const knobGeo = build((b) => {
+    b.add(new CylinderGeometry(0.019, 0.022, 0.022, 20), mat(0, 0.011, 0), { color: 0x121212 });
+    b.add(new BoxGeometry(0.006, 0.006, 0.03), mat(0, 0.023, -0.008), { color: 0xeeeeee });
+  });
+  const knobs: Mesh[] = [];
+  for (const k of [-1, 1]) {
+    const g = new Group();
+    g.position.set(k * 0.085, hoodY - 0.175, hoodZ + 0.3);
+    g.rotation.x = 0.3;
+    const m = new Mesh(knobGeo, M.plastic);
+    g.add(m);
+    root.add(g);
+    knobs.push(m);
+  }
+  // A-pillar camera monitor screens
+  const ph = document.createElement('canvas');
+  ph.width = 256;
+  ph.height = 192;
+  const g2 = ph.getContext('2d');
+  if (g2) {
+    const grd = g2.createLinearGradient(0, 0, 0, 192);
+    grd.addColorStop(0, '#6d7a88');
+    grd.addColorStop(0.55, '#97a0a7');
+    grd.addColorStop(0.56, '#4b4e50');
+    grd.addColorStop(1, '#2f3132');
+    g2.fillStyle = grd;
+    g2.fillRect(0, 0, 256, 192);
+    g2.fillStyle = '#fff';
+    g2.font = '18px monospace';
+    g2.fillText('CAMÉRA', 10, 24);
+  }
+  const phTex = new CanvasTexture(ph);
+  phTex.colorSpace = SRGBColorSpace;
+  const monMats = [new MeshBasicMaterial({ map: phTex }), new MeshBasicMaterial({ map: phTex })];
+  const monGeo = new PlaneGeometry(0.19, 0.13);
+  for (const s of [-1, 1]) {
+    const m = new Mesh(monGeo, monMats[s < 0 ? 0 : 1]);
+    m.applyMatrix4(monitorFrame(p, lay, s));
+    root.add(m);
+  }
+
+  let flippedUv = false;
+  return {
+    root,
+    meshes: 7,
+    eye,
+    update(c: TramControlState, s: TramState) {
+      const m = s.emergencyApplied || c.emergency ? -1.15 : c.master;
+      master.rotation.x = -0.42 * m;
+      dm.position.y = c.deadman ? -0.004 : 0;
+      mush.position.y = lv.screenBot + 0.005 - (c.emergency ? 0.008 : 0);
+      key.rotation.y = c.reverser * 0.7;
+      knobs[0].rotation.y = -(c.headlights - 1) * 0.7;
+      knobs[1].rotation.y = -(c.wiper - 1) * 0.7;
+    },
+    setMirrorTextures(left: Texture, right: Texture) {
+      // monitors show mirrored camera images (like a mirror)
+      monMats[0].map = left;
+      monMats[1].map = right;
+      for (const mm of monMats) mm.needsUpdate = true;
+      if (!flippedUv) {
+        flippedUv = true;
+        const uv = monGeo.getAttribute('uv');
+        for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+        uv.needsUpdate = true;
+      }
+    },
+    dispose() {
+      for (const ch of root.children) if (ch instanceof Mesh) ch.geometry.dispose();
+      lever.geometry.dispose();
+      dm.geometry.dispose();
+      mush.geometry.dispose();
+      key.geometry.dispose();
+      knobGeo.dispose();
+      monGeo.dispose();
+      phTex.dispose();
+      for (const mm of monMats) mm.dispose();
+    },
+  };
+}
+
+export type { Rect };

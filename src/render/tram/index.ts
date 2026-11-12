@@ -1,0 +1,505 @@
+/**
+ * CAF Urbos (TEC Liège T1) tram model. Public entry: createTramModel(spec, quality, opts).
+ * See docs in the module files: body.ts (shell), interior.ts (saloon), cab.ts (driver's cab), running.ts
+ * (bogies, pantograph, bellows), rain.ts (windscreen water + wipers).
+ */
+import { type BufferGeometry, Color, Group, PointLight, type Material, Mesh, Object3D, PerspectiveCamera, type Scene, SpotLight, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import type { EnvState, QualitySettings, TramControlState, TramSpec, TramState } from '../../core/contracts.ts';
+import { buildShell, flipBuckets, layoutModules, makeProfile, type ModuleLayout, type Profile } from './body.ts';
+import { Buckets } from './geom.ts';
+import { LAMP, PANEL } from './lamps.ts';
+import {
+  applyWetness,
+  createUniforms,
+  createWipeTexture,
+  disposeInstanceMaterials,
+  instanceMaterials,
+  type InstanceMaterials,
+  sharedMaterials,
+  type SharedMaterials,
+  type TramUniforms,
+} from './materials.ts';
+import { CabScreens, displayCanvas, interiorAtlas, type CabReadout } from './textures.ts';
+import { buildInterior } from './interior.ts';
+import { buildCabStatic, buildFront, buildSideMarkers, createCabRig, type CabRig } from './cab.ts';
+import { Bellows, bogieIntoBuckets, buildBogie, buildRoof, Pantograph, type BogieRig } from './running.ts';
+import { RainScreen } from './rain.ts';
+
+export interface TramModelOptions {
+  /** 'full' = player tram (interior, cab, rain); 'cheap' = exterior-only for passing trams. */
+  variant?: 'full' | 'cheap';
+  line?: string;
+  destination?: string;
+  fleetNumber?: string;
+  nextStops?: string[];
+  /** Contact wire height above rail, m. */
+  wireHeight?: number;
+}
+
+export interface TramModel {
+  root: Object3D;
+  cabEye: Object3D;
+  update(state: TramState, controls: TramControlState, env: EnvState, dt: number): void;
+  dispose(): void;
+  /** Optional: render the two rear-view camera monitors (call at a low rate, e.g. 10 Hz). Full variant only. */
+  renderMirrors?(renderer: WebGLRenderer, scene: Scene): void;
+  /** Debug/inspection info. */
+  readonly info: { variant: 'full' | 'cheap'; modules: number; meshes: number };
+}
+
+type MatKey = 'black' | 'silver' | 'glass' | 'screen' | 'plastic' | 'metal' | 'interior' | 'stainless' | 'lamp' | 'display' | 'decal' | 'cabDisplay';
+
+// ───────── geometry cache (shared between instances) ─────────
+interface ModuleGeo {
+  parts: [MatKey, BufferGeometry][];
+}
+interface GeoSet {
+  profile: Profile;
+  layouts: ModuleLayout[];
+  modules: ModuleGeo[];
+  users: number;
+}
+const geoCache = new Map<string, GeoSet>();
+
+function geoKey(spec: TramSpec, q: QualitySettings, variant: string): string {
+  return [spec.name, spec.moduleLengths.join(','), spec.bogieOffsets.join(','), spec.width, spec.height, spec.floorHeight, q.tier, variant].join('|');
+}
+
+function getGeometry(spec: TramSpec, q: QualitySettings, variant: 'full' | 'cheap'): GeoSet {
+  const key = geoKey(spec, q, variant);
+  let g = geoCache.get(key);
+  if (g) {
+    g.users++;
+    return g;
+  }
+  const cheap = variant === 'cheap' || q.tier === 'quest';
+  const profile = makeProfile(spec, variant === 'cheap' ? { ...q, tier: 'quest' } : q);
+  const layouts = layoutModules(spec, profile);
+  const modules: ModuleGeo[] = layouts.map((lay) => {
+    const end = lay.flipped ? 1 : 0;
+    const B: Buckets = buildShell(profile, lay, { lining: variant === 'full', end, cheap });
+    buildInterior(profile, lay, B, { variant, cheap, spec });
+    if (lay.kind === 'cab') {
+      buildFront(profile, lay, B, { cheap, end });
+      if (variant === 'full') buildCabStatic(profile, lay, B, { cheap, end });
+    }
+    buildSideMarkers(profile, lay, B);
+    if (variant === 'cheap') for (const b of lay.bogies) bogieIntoBuckets(spec, b.motored, B, lay.flipped ? -b.z : b.z);
+    buildRoof(profile, lay, B, { cheap, spec });
+    if (lay.flipped) flipBuckets(B);
+    if (variant === 'cheap') {
+      // fewer materials for distant trams
+      const mergeInto = (from: string, to: string) => {
+        const b = B.map.get(from);
+        if (!b) return;
+        B.get(to).merge(b, null);
+        B.map.delete(from);
+      };
+      mergeInto('screen', 'glass');
+      mergeInto('metal', 'plastic');
+      B.map.delete('decal');
+    }
+    const parts: [MatKey, BufferGeometry][] = [];
+    for (const [k, b] of B.map) if (b.idx.length) parts.push([k as MatKey, b.build()]);
+    return { parts };
+  });
+  g = { profile, layouts, modules, users: 1 };
+  geoCache.set(key, g);
+  return g;
+}
+
+function releaseGeometry(spec: TramSpec, q: QualitySettings, variant: string): void {
+  const key = geoKey(spec, q, variant);
+  const g = geoCache.get(key);
+  if (!g) return;
+  if (--g.users > 0) return;
+  for (const m of g.modules) for (const [, geo] of m.parts) geo.dispose();
+  geoCache.delete(key);
+}
+
+// ───────── model ─────────
+
+const DEFAULT_STOPS = ['Pont d\'Avroy', 'Opéra', 'Place Saint-Lambert', 'Féronstrée', 'Pont Maghin', 'Coronmeuse'];
+
+export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: TramModelOptions = {}): TramModel {
+  const variant = opts.variant ?? 'full';
+  const full = variant === 'full';
+  const cheap = !full || quality.tier === 'quest';
+  const geo = getGeometry(spec, quality, variant);
+  const { profile, layouts } = geo;
+  const lv = profile.lv;
+  const FL = spec.floorHeight;
+
+  const texSize = Math.min(2048, quality.textureSize);
+  const wipeTex = createWipeTexture(128, 64);
+  const U: TramUniforms = createUniforms(0, wipeTex);
+  U.uFloorY.value = lv.FL;
+  const displayTex = displayCanvas(Math.min(1024, texSize), {
+    line: opts.line ?? 'T1',
+    destination: opts.destination ?? 'Coronmeuse',
+    fleet: opts.fleetNumber ?? '5103',
+    nextStops: opts.nextStops ?? DEFAULT_STOPS,
+  });
+  const screens = full ? new CabScreens(Math.min(1024, texSize)) : null;
+  const S: SharedMaterials = sharedMaterials(quality);
+  const M: InstanceMaterials = instanceMaterials(quality, U, {
+    interior: interiorAtlas(full ? texSize : Math.min(512, texSize)),
+    display: displayTex,
+    cabDisplay: screens ? screens.tex : null,
+  });
+  const matFor = (k: MatKey): Material => {
+    switch (k) {
+      case 'silver':
+        return S.silver;
+      case 'plastic':
+        return S.plastic;
+      case 'metal':
+        return S.metal;
+      case 'cabDisplay':
+        return M.cabDisplay ?? M.display;
+      default:
+        return M[k];
+    }
+  };
+
+  const root = new Group();
+  root.name = `tram-${variant}`;
+  const moduleGroups: Group[] = [];
+  let meshes = 0;
+  layouts.forEach((lay, i) => {
+    const g = new Group();
+    g.name = `module-${i}`;
+    g.rotation.order = 'YXZ';
+    const body = new Group();
+    body.position.y = -FL;
+    g.add(body);
+    for (const [k, bg] of geo.modules[i].parts) {
+      const mesh = new Mesh(bg, matFor(k));
+      mesh.name = k;
+      const opaque = k !== 'glass' && k !== 'screen' && k !== 'decal';
+      mesh.castShadow = quality.shadows && opaque && k !== 'lamp' && k !== 'display';
+      mesh.receiveShadow = quality.shadows && opaque;
+      if (k === 'glass' || k === 'screen') mesh.renderOrder = 2;
+      body.add(mesh);
+      meshes++;
+    }
+    root.add(g);
+    moduleGroups.push(g);
+  });
+
+  // running gear
+  const bogies: BogieRig[] = [];
+  layouts.forEach((lay, i) => {
+    if (!full) return;
+    for (const b of lay.bogies) {
+      const rig = buildBogie(spec, b.motored, cheap, S);
+      rig.root.position.set(0, -FL, b.z);
+      moduleGroups[i].add(rig.root);
+      bogies.push(rig);
+      meshes += rig.meshes;
+    }
+  });
+  const pantoModule = layouts.findIndex((l) => l.kind === 'short');
+  const panto = new Pantograph(profile, S, cheap, opts.wireHeight ?? 5.9);
+  panto.root.position.set(0, -FL, 0);
+  moduleGroups[pantoModule >= 0 ? pantoModule : 0].add(panto.root);
+  meshes += 4;
+  const bellows = new Bellows(profile, layouts, S.plastic, cheap);
+  root.add(bellows.mesh);
+  meshes++;
+
+  // cab rig (moving parts: master controller, wipers, displays) — full variant: front cab is the driver's.
+  let cab: CabRig | null = null;
+  let rain: RainScreen | null = null;
+  const cabEye = new Object3D();
+  cabEye.name = 'cabEye';
+  {
+    const lay0 = layouts[0];
+    cab = full ? createCabRig(profile, lay0, { interior: M.interior, stainless: M.stainless, lamp: M.lamp, plastic: S.plastic, metal: S.metal }, cheap) : null;
+    if (cab) {
+      cab.root.position.y = -FL;
+      moduleGroups[0].add(cab.root);
+      meshes += cab.meshes;
+      cabEye.position.set(cab.eye.x, cab.eye.y - FL, cab.eye.z);
+    } else cabEye.position.set(0, 1.9 - FL, -lay0.L / 2 + 1.6);
+    moduleGroups[0].add(cabEye);
+    rain = full ? new RainScreen(profile, lay0, wipeTex, S.plastic, cheap) : null;
+    if (rain) {
+      rain.root.position.y = -FL;
+      moduleGroups[0].add(rain.root);
+      meshes += rain.meshes;
+    }
+    // rear cab wiper (parked, not animated)
+    const rainRear = new RainScreen(profile, lay0, null, S.plastic, true);
+    rainRear.root.position.y = -FL;
+    rainRear.root.rotation.y = Math.PI;
+    moduleGroups[layouts.length - 1].add(rainRear.root);
+    if (!full) {
+      const rf = new RainScreen(profile, lay0, null, S.plastic, true);
+      rf.root.position.y = -FL;
+      moduleGroups[0].add(rf.root);
+      meshes += rf.meshes;
+    }
+    meshes += rainRear.meshes;
+  }
+
+  // headlight spot lights (leading end only) within the dynamic light budget
+  const nSpots = Math.max(0, Math.min(2, quality.maxDynamicLights - 1));
+  const spots: SpotLight[] = [];
+  for (let k = 0; k < nSpots; k++) {
+    const s = new SpotLight(0xfff4e6, 0, 70, 0.42, 0.55, 1.6);
+    s.castShadow = false;
+    const tgt = new Object3D();
+    s.target = tgt;
+    spots.push(s);
+  }
+  let spotEnd = -1;
+  const placeSpots = (end: number) => {
+    if (end === spotEnd) return;
+    spotEnd = end;
+    const g = moduleGroups[end === 0 ? 0 : layouts.length - 1];
+    const L = layouts[end === 0 ? 0 : layouts.length - 1].L;
+    const dir = end === 0 ? -1 : 1;
+    spots.forEach((s, k) => {
+      const x = nSpots === 1 ? 0 : k === 0 ? -0.75 : 0.75;
+      s.position.set(x, lv.strip1 + 0.12 - FL, dir * (L / 2 - 0.12));
+      s.target.position.set(x * 1.3, -FL, dir * (L / 2 + 22));
+      g.add(s);
+      g.add(s.target);
+    });
+  };
+  placeSpots(0);
+
+  // cab ceiling light (real light only when the budget is generous)
+  let cabLamp: PointLight | null = null;
+  if (full && cab && quality.maxDynamicLights >= 8) {
+    cabLamp = new PointLight(0xfff2e0, 0, 3.5, 2);
+    cabLamp.position.set(0, lv.roof - 0.5 - FL, cab.eye.z + 0.35);
+    moduleGroups[0].add(cabLamp);
+  }
+
+  // mirror cameras (rear-view camera pods → cab monitors)
+  let mirrorRT: WebGLRenderTarget[] = [];
+  const mirrorCams: PerspectiveCamera[] = [];
+  if (full && cab) {
+    for (let k = 0; k < 2; k++) {
+      const cam = new PerspectiveCamera(38, 4 / 3, 0.3, 300);
+      const side = k === 0 ? -1 : 1;
+      cam.position.set(side * (lv.W + 0.2), lv.winTop + 0.35 - FL, layouts[0].bulkhead + 0.2);
+      cam.rotation.set(-0.08, side < 0 ? -2.95 : 2.95, 0);
+      cam.rotation.order = 'YXZ';
+      cam.rotation.set(-0.08, side < 0 ? Math.PI - 0.12 : -Math.PI + 0.12, 0);
+      moduleGroups[0].add(cam);
+      mirrorCams.push(cam);
+    }
+  }
+
+  // ───────── per-frame state ─────────
+  const lampCol = U.uLamp.value;
+  const C_WHITE = new Color(1, 0.96, 0.9);
+  const C_PINK = new Color(1.0, 0.18, 0.32);
+  const C_RED = new Color(1, 0.01, 0.02);
+  const C_AMBER = new Color(1, 0.42, 0.02);
+  const C_GREEN = new Color(0.15, 1, 0.25);
+  const C_PANEL = new Color(0.02, 1, 0.12);
+  const C_PANEL_R = new Color(1, 0.03, 0.01);
+  const C_PANEL_Y = new Color(1, 0.55, 0.02);
+  let t = 0;
+  let blinkPhase = 0;
+  let screenTimer = 0;
+  let wheelAngle = 0;
+  const readout: CabReadout = {
+    speedKmh: 0, traction: 0, setpoint: 0, lineVoltage: 0, pantograph: 0, reverser: 0, doorsL: 'closed', doorsR: 'closed', doorsLocked: true,
+    vigilance: 0, emergency: false, sanding: false, trackBrake: false, headlights: 0, wiper: 0, indicators: 0, blink: false, odometer: 0, passengers: 0, clock: '12:00', battery: false,
+  };
+
+  const setLamp = (id: number, c: Color, k: number) => {
+    lampCol[id].setRGB(c.r * k, c.g * k, c.b * k);
+  };
+  const pl = (k: number, on: boolean, c: Color = C_PANEL) => setLamp(LAMP.panel(k), c, on ? 0.9 : 0);
+
+  function update(state: TramState, controls: TramControlState, env: EnvState, dt: number): void {
+    t += dt;
+    U.uTime.value = t;
+    // module poses
+    const n = Math.min(moduleGroups.length, state.modules.length);
+    for (let i = 0; i < n; i++) {
+      const p = state.modules[i];
+      const g = moduleGroups[i];
+      g.position.set(p.pos[0], p.pos[1], p.pos[2]);
+      g.rotation.set(p.pitch, p.yaw, p.roll);
+      g.updateMatrix();
+    }
+    bellows.update(moduleGroups);
+    // wheels
+    wheelAngle += (state.v * dt) / (spec.wheelDiameter / 2);
+    wheelAngle %= Math.PI * 2;
+    for (const b of bogies) b.setWheelAngle(-wheelAngle);
+    // doors
+    U.uDoor.value.set(state.doorsLeft.open, state.doorsRight.open);
+    // pantograph
+    panto.set(state.pantograph);
+
+    // ── lights ──
+    const night = env.sunElevation < 0.05 ? 1 : 0;
+    const dirn = controls.reverser !== 0 ? controls.reverser : state.v < -0.05 ? -1 : 1;
+    const lead = dirn >= 0 ? 0 : 1, trail = 1 - lead;
+    const braking = state.brakeForce > 2000 || controls.master < -0.05 || state.emergencyApplied;
+    const head = controls.headlights;
+    for (let r = 0; r < 2; r++) {
+      setLamp(LAMP.head(lead, r), C_WHITE, head === 0 ? 2 : head === 1 ? 14 : 16);
+      setLamp(LAMP.main(lead, r), C_WHITE, head === 2 ? 20 : 0);
+      setLamp(LAMP.head(trail, r), C_WHITE, 0);
+      setLamp(LAMP.main(trail, r), C_WHITE, 0);
+    }
+    setLamp(LAMP.strip(lead), C_PINK, 1.0);
+    setLamp(LAMP.strip(trail), C_RED, braking ? 3.2 : 1.1);
+    blinkPhase = (blinkPhase + dt * 1.5) % 1;
+    const blink = blinkPhase < 0.5;
+    const indL = blink && (controls.indicators === -1 || controls.indicators === 2);
+    const indR = blink && (controls.indicators === 1 || controls.indicators === 2);
+    for (let e = 0; e < 2; e++) {
+      setLamp(LAMP.ind(e, 0), C_AMBER, indL ? 8 : 0);
+      setLamp(LAMP.ind(e, 1), C_AMBER, indR ? 8 : 0);
+    }
+    setLamp(LAMP.sideInd(0), C_AMBER, indL ? 6 : 0);
+    setLamp(LAMP.sideInd(1), C_AMBER, indR ? 6 : 0);
+    const relL = controls.doorRelease === 'left' || controls.doorRelease === 'both';
+    const relR = controls.doorRelease === 'right' || controls.doorRelease === 'both';
+    const doorBtnL = relL && state.v === 0 ? 3 : 0, doorBtnR = relR && state.v === 0 ? 3 : 0;
+    setLamp(LAMP.doorBtn(0), C_GREEN, doorBtnL);
+    setLamp(LAMP.doorBtn(1), C_GREEN, doorBtnR);
+    const warnL = state.doorsLeft.phase === 'warning' || state.doorsLeft.phase === 'closing' || state.doorsLeft.phase === 'opening';
+    const warnR = state.doorsRight.phase === 'warning' || state.doorsRight.phase === 'closing' || state.doorsRight.phase === 'opening';
+    setLamp(LAMP.doorWarn(0), C_AMBER, warnL && blink ? 6 : 0);
+    setLamp(LAMP.doorWarn(1), C_AMBER, warnR && blink ? 6 : 0);
+    const sal = controls.saloonLights ? 1 : 0;
+    setLamp(LAMP.saloon, C_WHITE, sal * 3.2);
+    setLamp(LAMP.cabDome, C_WHITE, controls.cabLight ? 3 : 0);
+    const dayK = night ? 2.6 : 0.22;
+    U.uSaloon.value.setRGB(0.42 * sal * dayK, 0.43 * sal * dayK, 0.45 * sal * dayK);
+    const cl = controls.cabLight ? (night ? 1.6 : 0.1) : 0;
+    if (cabLamp) cabLamp.intensity = controls.cabLight ? (night ? 1.2 : 0.4) : 0;
+    U.uCab.value.setRGB(cl, cl * 0.97, cl * 0.92);
+    // panel lamps
+    pl(PANEL.doorL, relL);
+    pl(PANEL.doorR, relR);
+    pl(PANEL.doorClose, controls.doorClose, C_PANEL_Y);
+    pl(PANEL.bell, controls.bell, C_PANEL_Y);
+    pl(PANEL.sand, state.sanding, C_PANEL_Y);
+    pl(PANEL.pantoUp, state.pantograph > 0.98);
+    pl(PANEL.headlights, head > 0);
+    pl(PANEL.wiper, controls.wiper > 0);
+    pl(PANEL.indL, indL);
+    pl(PANEL.indR, indR);
+    pl(PANEL.hazard, controls.indicators === 2 && blink, C_PANEL_R);
+    pl(PANEL.saloon, controls.saloonLights);
+    pl(PANEL.cab, controls.cabLight);
+    pl(PANEL.trackBrake, state.trackBrakeApplied, C_PANEL_Y);
+    pl(PANEL.horn, controls.horn, C_PANEL_Y);
+    pl(PANEL.emergency, state.emergencyApplied, C_PANEL_R);
+    pl(PANEL.fault, state.vigilance > 1 || state.slip > 0.5, C_PANEL_R);
+    pl(PANEL.doorsOk, state.doorsLocked);
+    pl(PANEL.line, state.lineVoltage > 400);
+    pl(PANEL.vigilance, state.vigilance > 0 && blink, C_PANEL_R);
+    pl(PANEL.battery, state.lineVoltage < 400, C_PANEL_Y);
+    pl(PANEL.parkBrake, Math.abs(state.v) < 0.01 && state.brakeForce > 0, C_PANEL_Y);
+    pl(PANEL.stopReq, false, C_PANEL_Y);
+    pl(PANEL.reverser, controls.reverser !== 0);
+
+    if (spots.length) {
+      placeSpots(lead);
+      const k = head === 0 ? 0 : head === 1 ? 1 : 1.9;
+      for (const s of spots) {
+        s.intensity = ((k * 120) / spots.length) * (night ? 1 : 0.6);
+        s.angle = head === 2 ? 0.34 : 0.48;
+      }
+    }
+
+    // display brightness (dimmer at night) & wetness
+    const dispK = night ? 0.85 : 1.6;
+    M.display.color.setScalar(dispK);
+    if (M.cabDisplay) M.cabDisplay.color.setScalar(night ? 0.7 : 1.25);
+    applyWetness(S, M, env.wetness);
+    U.uRain.value = env.rain;
+    const sky = night ? 0.03 : 0.35;
+    U.uDropTint.value.setRGB(sky, sky * 1.02, sky * 1.08);
+
+    // cab & rain
+    if (cab) cab.update(controls, state, dt);
+    if (rain) rain.update(controls.wiper, env.rain, state.v, dt);
+
+    if (screens) {
+      screenTimer -= dt;
+      if (screenTimer <= 0) {
+        screenTimer = 0.1;
+        readout.speedKmh = Math.abs(state.v) * 3.6;
+        readout.traction = state.tractionForce > 0 ? state.tractionForce / spec.maxTractiveEffort : -(Math.abs(Math.min(0, state.tractionForce)) + state.brakeForce) / (spec.maxTractiveEffort);
+        readout.setpoint = controls.master;
+        readout.lineVoltage = state.lineVoltage;
+        readout.pantograph = state.pantograph;
+        readout.reverser = controls.reverser;
+        readout.doorsL = state.doorsLeft.phase;
+        readout.doorsR = state.doorsRight.phase;
+        readout.doorsLocked = state.doorsLocked;
+        readout.vigilance = state.vigilance;
+        readout.emergency = state.emergencyApplied;
+        readout.sanding = state.sanding;
+        readout.trackBrake = state.trackBrakeApplied;
+        readout.headlights = controls.headlights;
+        readout.wiper = controls.wiper;
+        readout.indicators = controls.indicators;
+        readout.blink = blink;
+        readout.odometer = state.odometer;
+        readout.passengers = state.passengers;
+        readout.battery = state.lineVoltage < 400;
+        const h = Math.floor(env.timeOfDay), mi = Math.floor((env.timeOfDay - h) * 60);
+        readout.clock = (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+        screens.draw(readout);
+      }
+    }
+  }
+
+  let mirrorIdx = 0;
+  function renderMirrors(renderer: WebGLRenderer, scene: Scene): void {
+    if (!cab || !mirrorCams.length) return;
+    if (!mirrorRT.length) {
+      mirrorRT = [new WebGLRenderTarget(320, 240), new WebGLRenderTarget(320, 240)];
+      cab.setMirrorTextures(mirrorRT[0].texture, mirrorRT[1].texture);
+    }
+    // one camera per call, alternating
+    const k = mirrorIdx++ % 2;
+    const prev = renderer.getRenderTarget();
+    const xr = renderer.xr.enabled;
+    renderer.xr.enabled = false;
+    cabEye.visible = true;
+    renderer.setRenderTarget(mirrorRT[k]);
+    renderer.render(scene, mirrorCams[k]);
+    renderer.setRenderTarget(prev);
+    renderer.xr.enabled = xr;
+  }
+
+  function dispose(): void {
+    root.removeFromParent();
+    disposeInstanceMaterials(M);
+    displayTex.dispose();
+    wipeTex.dispose();
+    screens?.tex.dispose();
+    for (const r of mirrorRT) r.dispose();
+    bellows.dispose();
+    cab?.dispose();
+    rain?.dispose();
+    releaseGeometry(spec, quality, variant);
+  }
+
+  return {
+    root,
+    cabEye,
+    update,
+    dispose,
+    renderMirrors: full ? renderMirrors : undefined,
+    info: { variant, modules: layouts.length, meshes },
+  };
+}
+
+export { URBOS_LIEGE } from '../../core/tram/spec.ts';
