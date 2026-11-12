@@ -1,5 +1,5 @@
 /** Top-down SVG renders of world.json for visual checks (public/data/debug*.svg). */
-import { writeFileSync } from 'node:fs';
+import { writeAtomic } from './fetch.ts';
 import { join } from 'node:path';
 import type { Vec2 } from '../../src/core/contracts.ts';
 import type { WorldData } from '../../src/world/schema.ts';
@@ -113,9 +113,9 @@ export function writeDebugSvgs(w: WorldData, outDir: string) {
   const cx = (minX + maxX) / 2;
   const half = Math.max(maxX - minX, maxZ - minZ) / 2;
   const cz = (minZ + maxZ) / 2;
-  writeFileSync(join(outDir, 'debug.svg'), renderSvg(w, { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half }, { labels: true }));
+  writeAtomic(join(outDir, 'debug.svg'), renderSvg(w, { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half }, { labels: true }));
   const zoom = (name: string, c: Vec2, r: number) =>
-    writeFileSync(join(outDir, `debug-${name}.svg`), renderSvg(w, { minX: c[0] - r, maxX: c[0] + r, minZ: c[1] - r, maxZ: c[1] + r }, { labels: true, detail: true }));
+    writeAtomic(join(outDir, `debug-${name}.svg`), renderSvg(w, { minX: c[0] - r, maxX: c[0] + r, minZ: c[1] - r, maxZ: c[1] + r }, { labels: true, detail: true }));
   const stCentre = (id: string): Vec2 | undefined => {
     const s = w.stations.find((x) => x.id === id);
     const p = s?.platforms[0]?.polygon;

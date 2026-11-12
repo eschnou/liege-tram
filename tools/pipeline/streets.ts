@@ -2,7 +2,7 @@
 import type { Vec2, Vec3 } from '../../src/core/contracts.ts';
 import type { AreaData, FurnitureData, RoadData } from '../../src/world/schema.ts';
 import type { Ctx } from './context.ts';
-import { maxspeedKmh, num } from './context.ts';
+import { fixGround, maxspeedKmh, num } from './context.ts';
 import { area, cleanRing, closeOpen, ensureCCW, ensureCW, r2, rv2, signedAreaCCW } from './geom.ts';
 import { polygonsOf, type OsmWay, type Tags } from './osm.ts';
 
@@ -98,7 +98,7 @@ export async function buildRoads(ctx: Ctx): Promise<RoadInternal[]> {
     let ys = Array.from(h.subarray(o, o + run.length));
     o += run.length;
     // Fill NaN from the terrain grid.
-    ys = ys.map((y, i) => (Number.isFinite(y) ? y : ctx.grid.at(run[i][0], run[i][1])));
+    ys = ys.map((y, i) => fixGround(ctx, run[i], y));
     const elevated = t.bridge && t.bridge !== 'no';
     const under = t.tunnel && t.tunnel !== 'no' && t.tunnel !== 'building_passage';
     if ((elevated || under) && ys.length > 2) {
@@ -294,7 +294,7 @@ export async function buildFurniture(ctx: Ctx): Promise<FurnitureData[]> {
   }
   const h = await ctx.elev.ground(items.map((i) => i.p), 'furniture');
   return items.map((it, k) => {
-    const y = Number.isFinite(h[k]) ? h[k] : ctx.grid.at(it.p[0], it.p[1]);
+    const y = fixGround(ctx, it.p, h[k]);
     const f: FurnitureData = { kind: it.kind, pos: [r2(it.p[0]), r2(y - ctx.originAlt), r2(it.p[1])] };
     let yaw = directionYaw(it.t.direction ?? it.t['camera:direction']);
     const dirRel = it.t.direction ?? it.t['traffic_signals:direction'] ?? it.t['railway:signal:direction'];

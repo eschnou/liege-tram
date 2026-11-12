@@ -7,7 +7,8 @@
  *
  * Every network response is cached under tools/pipeline/.cache/, so reruns are offline and deterministic.
  */
-import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
+import { writeAtomic } from './fetch.ts';
 import { join, resolve } from 'node:path';
 import type { Vec2 } from '../../src/core/contracts.ts';
 import type { LandmarkData, WorldData } from '../../src/world/schema.ts';
@@ -21,8 +22,8 @@ import { bboxOf, PolylineDistance, r2 } from './geom.ts';
 import { buildLineOverview } from './lineview.ts';
 import { buildSegment, fetchLine } from './routes.ts';
 import { buildAreas, buildFurniture, buildRoads } from './streets.ts';
-import { buildTerrain, fetchOrtho, writeTerrain } from './terrain.ts';
-import { buildCrossings, buildStations, buildTrackData } from './trackattrs.ts';
+import { buildTerrain, fetchOrtho, fillTramWorks, writeTerrain } from './terrain.ts';
+import { buildCrossings, buildStations, buildTrackData, railProfiles } from './trackattrs.ts';
 import { minRadius } from './tracks.ts';
 import { buildTrees } from './trees.ts';
 
@@ -55,6 +56,7 @@ const trackLines = [seg.out.pts, seg.in.pts];
 const tb = bboxOf(trackLines.flat());
 
 step('terrain');
+const trackDist = new PolylineDistance(trackLines);
 const grid = await buildTerrain(cfg, elev, tb);
 
 step('corridor OSM (Overpass)');
@@ -75,12 +77,33 @@ const ctx: Ctx = {
   elev,
   originAlt,
   trackLines,
-  trackDist: new PolylineDistance(trackLines),
+  trackDist,
   grid,
   corridor,
   bbox: { minX: r2(tb.minX - cfg.corridor), minZ: r2(tb.minZ - cfg.corridor), maxX: r2(tb.maxX + cfg.corridor), maxZ: r2(tb.maxZ + cfg.corridor) },
   attribution,
 };
+
+step('rail profiles, tram-works pit filling');
+const rails = await railProfiles(ctx, seg.out, seg.in, lineIdx);
+{
+  // Nearest rail point (both tracks, every 4 m) → rail level reference for the terrain grid.
+  const railPts: { x: number; z: number; y: number }[] = [];
+  for (const [t, ys] of [[seg.out, rails.out], [seg.in, rails.in]] as const)
+    for (let i = 0; i < t.pts.length; i += 4) railPts.push({ x: t.pts[i][0], z: t.pts[i][1], y: ys[i] });
+  fillTramWorks(grid, (p) => {
+    let best = Infinity;
+    let y = 0;
+    for (const q of railPts) {
+      const d = (q.x - p[0]) ** 2 + (q.z - p[1]) ** 2;
+      if (d < best) {
+        best = d;
+        y = q.y;
+      }
+    }
+    return { y, d: Math.sqrt(best) };
+  });
+}
 
 step('roads, areas, furniture');
 const roads = await buildRoads(ctx);
@@ -96,7 +119,7 @@ const { trees, stats: treeStats } = await buildTrees(ctx, buildings);
 console.log(`  ${trees.length} trees`, treeStats);
 
 step('track attributes, stations, crossings');
-const tracks = [await buildTrackData(ctx, seg.out, lineIdx, roads), await buildTrackData(ctx, seg.in, lineIdx, roads)];
+const tracks = [await buildTrackData(ctx, seg.out, lineIdx, roads, rails.out), await buildTrackData(ctx, seg.in, lineIdx, roads, rails.in)];
 const stations = buildStations(ctx, lineIdx, tracks, cfg.from, cfg.to);
 const crossings = buildCrossings(ctx, tracks, roads);
 
@@ -133,6 +156,8 @@ for (const n of corridor.nodes.values()) {
     pos: [r2(p[0]), r2(grid.at(p[0], p[1]) - originAlt), r2(p[1])],
     wikidata: t.wikidata,
   };
+  const alt = (t.alt_name ?? t.official_name)?.split(';')[0];
+  if (alt && alt !== t.name) lm.altName = alt;
   landmarks.push(lm);
   lmIds.add(t.wikidata);
 }
@@ -168,12 +193,12 @@ const world: WorldData = {
   terrain,
 };
 const file = join(outDir, 'world.json');
-writeFileSync(file, JSON.stringify(world));
+writeAtomic(file, JSON.stringify(world));
 console.log(`\nwrote ${file} (${(statSync(file).size / 1e6).toFixed(2)} MB)`);
 
 const segNames = stations.map((s) => s.name);
 const line = buildLineOverview(lineIdx, frame, cfg.lineRelations, world.meta.origin, cfg.from, cfg.to, segNames);
-writeFileSync(join(outDir, 'line.json'), JSON.stringify(line));
+writeAtomic(join(outDir, 'line.json'), JSON.stringify(line));
 console.log(`wrote line.json (${line.stations.length} stations, ${line.routes.length} routes)`);
 
 writeDebugSvgs(world, outDir);

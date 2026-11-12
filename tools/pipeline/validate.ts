@@ -145,6 +145,7 @@ for (const t of w.tracks) {
 const out = w.tracks.find((t) => t.id === 'main-out');
 const inn = w.tracks.find((t) => t.id === 'main-in');
 let spacingLine = '';
+let heightLine = '';
 if (out && inn) {
   const a = out.points.map((p) => [p[0], p[2]] as Vec2);
   const b = inn.points.map((p) => [p[0], p[2]] as Vec2);
@@ -161,6 +162,29 @@ if (out && inn) {
   const mean = v.reduce((x, y) => x + y, 0) / v.length;
   if (Math.min(...v) < 2.9) err(`track spacing down to ${Math.min(...v).toFixed(2)} m (< 2.9 m: kinematic envelopes overlap)`);
   if (jump > 0.05) warn(`track spacing changes by up to ${jump.toFixed(3)} m per metre`);
+  // Rail level: on double track both rails sit at the same height.
+  const cumB = cumulative(b);
+  let dyMax = 0;
+  let dyAt = 0;
+  let dySum = 0;
+  let dyN = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (!sp.parallel[i] || sp.lat[i] < 2 || sp.lat[i] > 6) continue;
+    const sb = sp.sb[i];
+    let j = 0;
+    while (j < cumB.length - 2 && cumB[j + 1] < sb) j++;
+    const f = (sb - cumB[j]) / (cumB[j + 1] - cumB[j] || 1);
+    const yb = inn.points[j][1] + f * (inn.points[j + 1][1] - inn.points[j][1]);
+    const dy = Math.abs(out.points[i][1] - yb);
+    dySum += dy;
+    dyN++;
+    if (dy > dyMax) {
+      dyMax = dy;
+      dyAt = i;
+    }
+  }
+  if (dyMax > 0.03) err(`rail heights of parallel tracks differ by ${dyMax.toFixed(3)} m at main-out s=${dyAt} (> 3 cm)`);
+  heightLine = `rail height difference on parallel track: max ${(dyMax * 100).toFixed(1)} cm (s=${dyAt}), mean ${((dySum / (dyN || 1)) * 100).toFixed(1)} cm`;
   spacingLine = `parallel over ${v.length} m: spacing mean ${mean.toFixed(2)} m, min ${Math.min(...v).toFixed(2)}, max ${Math.max(...v).toFixed(2)}, max change ${(jump * 100).toFixed(1)} cm/m`;
 }
 
@@ -188,6 +212,12 @@ for (const s of w.stations) {
     const sideOk = pr.every((r) => (p.side === 'left' ? r.lat > 0 : r.lat < 0));
     if (!sideOk) err(`station ${s.id} ${p.trackId}: side ${p.side} inconsistent with polygon`);
     if (p.height < 0.15 || p.height > 0.45) warn(`station ${s.id}: platform height ${p.height}`);
+    // Platform top = rail + height: the rail must be near-level and smooth along the platform.
+    const i0 = Math.max(0, Math.floor(s0));
+    const i1 = Math.min(t.points.length - 1, Math.ceil(s1));
+    const ys = t.points.slice(i0, i1 + 1).map((q) => q[1]);
+    const g = Math.abs(ys[ys.length - 1] - ys[0]) / Math.max(1, i1 - i0);
+    if (g > 0.025) warn(`station ${s.id} ${p.trackId}: rail grade ${(g * 100).toFixed(1)} % along the platform`);
     parts.push(`${p.trackId} stopS=${p.stopS.toFixed(1)} ${p.side} (${(s1 - s0).toFixed(0)} m)`);
   }
   if (!s.platforms.length) err(`station ${s.id} has no platform`);
@@ -283,6 +313,7 @@ console.log(`landmarks: ${w.landmarks.map((l) => `${l.name}${l.wikidata ? ` (${l
 console.log(`terrain ${w.terrain.cols}×${w.terrain.rows} @ ${w.terrain.cellSize} m from (${w.terrain.originX}, ${w.terrain.originZ})`);
 console.log('tracks:\n  ' + trackStats.join('\n  '));
 console.log('  ' + spacingLine);
+console.log('  ' + heightLine);
 if (out) {
   const xz = out.points.map((q) => [q[0], q[2]] as Vec2);
   const s0 = projectS(xz, cumulative(xz), [0, 0]).s;

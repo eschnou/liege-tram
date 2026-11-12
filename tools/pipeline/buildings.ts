@@ -6,7 +6,7 @@
 import type { Vec2 } from '../../src/core/contracts.ts';
 import type { BuildingData, LandmarkData } from '../../src/world/schema.ts';
 import type { Ctx } from './context.ts';
-import { num } from './context.ts';
+import { fixGround, num } from './context.ts';
 import {
   area,
   bboxOf,
@@ -252,7 +252,7 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
 
   // Landmarks among outlines.
   const landmarks: LandmarkData[] = [];
-  const lmInfo = new Map<Candidate, { name: string; wikidata?: string; kind: string }>();
+  const lmInfo = new Map<Candidate, { name: string; wikidata?: string; kind: string; altName?: string }>();
   for (const c of kept) {
     const t = c.tags;
     const notable = !!t.wikidata && (!!t.name || !!t['name:fr']);
@@ -261,6 +261,7 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
       c.landmarkId = `lm-${c.poly.id}`;
       lmInfo.set(c, {
         name: t.name ?? t['name:fr'],
+        altName: t.alt_name ?? t.official_name ?? t.loc_name,
         wikidata: t.wikidata,
         kind: t.building && t.building !== 'yes' ? t.building : t.amenity ?? t.tourism ?? t.historic ?? 'building',
       });
@@ -283,7 +284,7 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
       const host = hosts[0];
       if (!host || host.landmarkId) continue;
       host.landmarkId = `lm-${host.poly.id}`;
-      lmInfo.set(host, { name: t.name, wikidata: t.wikidata, kind: host.tags.building && host.tags.building !== 'yes' ? host.tags.building : t.railway ?? t.amenity ?? t.tourism ?? t.historic ?? 'building' });
+      lmInfo.set(host, { name: t.name, altName: t.alt_name ?? t.official_name ?? t.loc_name, wikidata: t.wikidata, kind: host.tags.building && host.tags.building !== 'yes' ? host.tags.building : t.railway ?? t.amenity ?? t.tourism ?? t.historic ?? 'building' });
     }
     // One landmark per wikidata item: outlines sharing an id are grouped under the largest one.
     const byQ = new Map<string, Candidate[]>();
@@ -378,7 +379,7 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
     const rg = ranges[k];
     const ip = dsmPts.slice(rg.d0, rg.d1);
     const gp = dtmPts.slice(rg.g0, rg.g1);
-    const gh = Array.from(dtm.subarray(rg.g0, rg.g1));
+    const gh = Array.from(dtm.subarray(rg.g0, rg.g1)).map((h, i) => fixGround(ctx, gp[i], h));
     const ground = planeFit(gp, gh);
     let baseAbs = Math.min(...gh.filter(Number.isFinite));
     if (!Number.isFinite(baseAbs)) baseAbs = ctx.grid.at(...centroid(c.outer));
@@ -499,6 +500,9 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
     const name = (grouped && info.wikidata && labels.get(info.wikidata)) || info.name || (info.wikidata && labels.get(info.wikidata)) || c.poly.id;
     const lm: LandmarkData = { id: c.landmarkId!, name, kind: info.kind, pos: [r2(cen[0]), baseY, r2(cen[1])], outline: c.outer.map(rv2) };
     if (info.wikidata) lm.wikidata = info.wikidata;
+    // Alternative name: OSM alt_name / official_name, else the OSM name when the Wikidata label replaced it.
+    const alt = info.altName?.split(';')[0] ?? (name !== info.name ? info.name : undefined);
+    if (alt && alt !== name) lm.altName = alt;
     // Label buildings with the landmark name when they have none.
     for (const b of myParts) if (!b.name && grouped) b.name = name;
     landmarks.push(lm);

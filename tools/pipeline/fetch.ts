@@ -3,7 +3,7 @@
  * tools/pipeline/.cache/ keyed by a hash of the request, so reruns are fully offline.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export const CACHE_DIR = join(import.meta.dirname, '.cache');
@@ -146,4 +146,11 @@ export function overpassCached(name: string, query: string): boolean {
 export function isCached(name: string, url: string, opts: FetchOpts = {}, ext = 'bin'): boolean {
   const key = hashKey(`${opts.method ?? 'GET'} ${url} ${opts.body ?? ''}`);
   return existsSync(join(CACHE_DIR, 'http', `${name}-${key}.${ext}`));
+}
+
+/** Write a file atomically (temp name in the same directory, then rename) so readers never see a partial file. */
+export function writeAtomic(file: string, data: string | Uint8Array): void {
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, data);
+  renameSync(tmp, file);
 }

@@ -1,11 +1,11 @@
 /** Terrain heightmap (Float32, from the LiDAR DTM) and orthophoto backdrop. */
-import { writeFileSync } from 'node:fs';
+
 import { join } from 'node:path';
 import type { Vec2 } from '../../src/core/contracts.ts';
 import type { TerrainData } from '../../src/world/schema.ts';
 import type { Config } from './config.ts';
 import { HeightGrid, type Elevation } from './elev.ts';
-import { cachedFetch } from './fetch.ts';
+import { cachedFetch, writeAtomic } from './fetch.ts';
 import type { LocalFrame } from './geo.ts';
 
 export interface TerrainBuild {
@@ -13,7 +13,11 @@ export interface TerrainBuild {
   data: TerrainData;
 }
 
-export async function buildTerrain(cfg: Config, elev: Elevation, bbox: { minX: number; minZ: number; maxX: number; maxZ: number }): Promise<HeightGrid> {
+export async function buildTerrain(
+  cfg: Config,
+  elev: Elevation,
+  bbox: { minX: number; minZ: number; maxX: number; maxZ: number },
+): Promise<HeightGrid> {
   const c = cfg.terrainCell;
   const originX = Math.floor((bbox.minX - cfg.terrainMargin) / c) * c;
   const originZ = Math.floor((bbox.minZ - cfg.terrainMargin) / c) * c;
@@ -56,10 +60,61 @@ export async function buildTerrain(cfg: Config, elev: Elevation, bbox: { minX: n
   return new HeightGrid(originX, originZ, c, cols, rows, out);
 }
 
+/**
+ * The 2021–22 LiDAR was flown during the tram works: open trenches and excavations up to ~4 m deep lie
+ * within a few tens of metres of the tracks. A cell near the tracks is a works pit when it lies more than
+ * 0.8 m below the (finished) rail level next to it AND the ground rises on both sides of it along some
+ * line within 40 m. It is raised to the lower rim, never above rail level. Real valleys (rims far above
+ * the rails), slope feet and terraces (higher on one side only) are left alone. Full effect within 90 m
+ * of the tracks, fading out by 150 m.
+ */
+export function fillTramWorks(grid: HeightGrid, rail: (p: Vec2) => { y: number; d: number }): void {
+  const { h, cols, rows, cell: c, originX: ox, originZ: oz } = grid;
+  const R = 2;
+  const dirs = [[1, 0], [0, 1], [1, 1], [1, -1]];
+  const at = (i: number, j: number) => h[Math.min(rows - 1, Math.max(0, j)) * cols + Math.min(cols - 1, Math.max(0, i))];
+  const ref = new Array<{ y: number; w: number } | undefined>(h.length);
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) {
+      const r = rail([ox + i * c, oz + j * c]);
+      const w = r.d <= 90 ? 1 : r.d >= 150 ? 0 : 1 - (r.d - 90) / 60;
+      if (w > 0) ref[j * cols + i] = { y: r.y, w };
+    }
+  let changed = 0;
+  let maxFill = 0;
+  for (let iter = 0; iter < 2; iter++) {
+    const upd: [number, number][] = [];
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < cols; i++) {
+        const k = j * cols + i;
+        const rf = ref[k];
+        if (!rf || h[k] > rf.y - 0.8) continue;
+        let fill = -Infinity;
+        for (const [di, dj] of dirs) {
+          let upA = -Infinity;
+          let upB = -Infinity;
+          for (let st = 1; st <= R; st++) {
+            upA = Math.max(upA, at(i + di * st, j + dj * st));
+            upB = Math.max(upB, at(i - di * st, j - dj * st));
+          }
+          fill = Math.max(fill, Math.min(upA, upB));
+        }
+        fill = Math.min(fill, rf.y);
+        if (fill - h[k] > 0.3) upd.push([k, h[k] + (fill - h[k]) * rf.w]);
+      }
+    for (const [k, v] of upd) {
+      if (iter === 0) changed++;
+      maxFill = Math.max(maxFill, v - h[k]);
+      h[k] = v;
+    }
+  }
+  console.log(`  tram-works pit filling: ${changed} terrain cells raised (max ${maxFill.toFixed(2)} m)`);
+}
+
 export function writeTerrain(grid: HeightGrid, originAlt: number, outDir: string): TerrainData {
   const rel = new Float32Array(grid.h.length);
   for (let k = 0; k < rel.length; k++) rel[k] = Math.round((grid.h[k] - originAlt) * 100) / 100;
-  writeFileSync(join(outDir, 'terrain.bin'), Buffer.from(rel.buffer));
+  writeAtomic(join(outDir, 'terrain.bin'), Buffer.from(rel.buffer));
   return { file: 'terrain.bin', cols: grid.cols, rows: grid.rows, originX: grid.originX, originZ: grid.originZ, cellSize: grid.cell };
 }
 
@@ -98,7 +153,7 @@ export async function fetchOrtho(cfg: Config, frame: LocalFrame, grid: HeightGri
         if (b.length < W * H * 0.02) throw new Error(`orthophoto looks blank (${b.length} bytes) — service has no coverage here`);
       },
     }, 'jpg');
-    writeFileSync(join(outDir, 'ortho.jpg'), buf);
+    writeAtomic(join(outDir, 'ortho.jpg'), buf);
     console.log(`  orthophoto ${W}×${H} (${(buf.length / 1e6).toFixed(1)} MB, ${(1 / scale).toFixed(2)} m/px)`);
     return 'ortho.jpg';
   } catch (e) {

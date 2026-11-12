@@ -41,3 +41,15 @@ export function maxspeedKmh(t: Tags): number | undefined {
   if (/walk|living_street/.test(v)) return 20;
   return undefined;
 }
+
+/**
+ * Ground correction for point samples near the tracks: a DTM value more than 1 m below the
+ * (pit-filled) terrain grid within 150 m of the tracks is a tram-works trench of 2021–22, so the
+ * terrain grid value is used instead.
+ */
+export function fixGround(ctx: Ctx, p: [number, number], h: number): number {
+  if (!Number.isFinite(h)) return ctx.grid.at(p[0], p[1]);
+  const g = ctx.grid.at(p[0], p[1]);
+  if (h < g - 1 && ctx.trackDist.dist(p, 200) < 150) return g;
+  return h;
+}

@@ -5,7 +5,7 @@
 import type { Vec2 } from '../../src/core/contracts.ts';
 import type { BuildingData, TreeData } from '../../src/world/schema.ts';
 import type { Ctx } from './context.ts';
-import { num } from './context.ts';
+import { fixGround, num } from './context.ts';
 import { bboxOf, GridIndex, pointInPolygon, PolylineDistance, r1, r2, resample, segDist } from './geom.ts';
 import { polygonsOf } from './osm.ts';
 import type { Tags } from './osm.ts';
@@ -156,7 +156,8 @@ export async function buildTrees(ctx: Ctx, buildings: BuildingData[]): Promise<{
         rad = Math.max(rad, r);
       }
       picked.push(c.p);
-      seeds.push({ p: c.p, t: {}, src: 'dsm', h: c.nd, ground: c.g, crown: Math.min(14, 2 * rad + step) });
+      const g2 = fixGround(ctx, c.p, c.g);
+      seeds.push({ p: c.p, t: {}, src: 'dsm', h: c.nd - (g2 - c.g), ground: g2, crown: Math.min(14, 2 * rad + step) });
       detected++;
     }
   }
@@ -170,7 +171,7 @@ export async function buildTrees(ctx: Ctx, buildings: BuildingData[]): Promise<{
   meas.forEach((s, k) => {
     let top = -Infinity;
     for (let j = 0; j < RING.length; j++) top = Math.max(top, dsm[k * RING.length + j]);
-    s.ground = Number.isFinite(dtm[k]) ? dtm[k] : ctx.grid.at(s.p[0], s.p[1]);
+    s.ground = fixGround(ctx, s.p, dtm[k]);
     const nd = top - s.ground;
     const tagged = num(s.t.height);
     if (Number.isFinite(nd) && nd >= 3 && nd <= 40) {

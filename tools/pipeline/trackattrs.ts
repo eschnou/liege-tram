@@ -7,7 +7,7 @@ import { closeOpen, ensureCCW, gaussian1D, GridIndex, median, r2, rv2, segInters
 import type { OsmIndex, Tags } from './osm.ts';
 import type { RoadInternal } from './streets.ts';
 import { slug } from './util.ts';
-import { curvature3, leftNormal, projectS, tagsAt, tangents, type SegmentTrack } from './tracks.ts';
+import { curvature3, leftNormal, projectS, spacingProfile, tagsAt, tangents, type SegmentTrack } from './tracks.ts';
 
 type Range<T> = { s0: number; s1: number; v: T };
 
@@ -63,12 +63,11 @@ export interface TrackBuild {
   seg: SegmentTrack;
 }
 
-export async function buildTrackData(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIndex, roads: RoadInternal[]): Promise<TrackBuild> {
+/** One track's own rail profile (absolute m): DTM every 2 m, trench-filled, robust + smooth. */
+export async function ownProfile(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIndex): Promise<number[]> {
   const pts = seg.pts;
-  const cum = seg.cum;
   const n = pts.length;
   const tagAt = (i: number) => tagsAt(lineIdx, seg.raw, seg.rawS[i]);
-
   // ── Heights: DTM every 2 m, robust + smooth; bridges/tunnels interpolated between their ends.
   const sIdx: number[] = [];
   for (let i = 0; i < n; i += 2) sIdx.push(i);
@@ -109,7 +108,103 @@ export async function buildTrackData(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIn
   const co = closeOpen(y, 30, 7);
   const med = co.map((_, i) => median(co.slice(Math.max(0, i - 5), i + 6)));
   const ys = gaussian1D(med, 12);
-  const points: Vec3[] = pts.map((p, i) => [r2(p[0]), r2(ys[i] - ctx.originAlt), r2(p[1])]);
+  return ys;
+
+}
+
+/** Linear interpolation of a per-metre profile at arc-length s. */
+function interpAt(v: number[], s: number): number {
+  const i = Math.max(0, Math.min(v.length - 2, Math.floor(s)));
+  const f = Math.max(0, Math.min(1, s - i));
+  return v[i] + (v[i + 1] - v[i]) * f;
+}
+
+/** Parallel mask (2–6 m apart, parallel), with gaps < 25 m closed and runs < 30 m dropped. */
+function parallelMask(a: Vec2[], b: Vec2[]): { mask: boolean[]; sb: number[] } {
+  const sp = spacingProfile(a, b);
+  let m = sp.parallel.map((p, i) => p && sp.lat[i] > 2 && sp.lat[i] < 6);
+  const runs = (v: boolean[], val: boolean, minLen: number, edgesToo: boolean) => {
+    let i = 0;
+    while (i < v.length) {
+      if (v[i] !== val) {
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j < v.length && v[j] === val) j++;
+      const atEdge = i === 0 || j === v.length;
+      if (j - i < minLen && (edgesToo || !atEdge)) for (let k = i; k < j; k++) v[k] = !val;
+      i = j;
+    }
+  };
+  runs(m, false, 25, false);
+  runs(m, true, 30, true);
+  return { mask: m, sb: sp.sb };
+}
+
+/**
+ * Apply a target profile where `mask` holds and blend back to the track's own profile elsewhere:
+ * outside, the offset found at the nearest masked point decays with a smoothstep over `L` metres,
+ * so heights and grades stay continuous where the tracks part.
+ */
+function blendToOwn(own: number[], target: (i: number) => number, mask: boolean[], L = 90): number[] {
+  const n = own.length;
+  const out = own.slice();
+  const prevIdx = new Array<number>(n).fill(-1);
+  const nextIdx = new Array<number>(n).fill(-1);
+  for (let i = 0, last = -1; i < n; i++) {
+    if (mask[i]) last = i;
+    prevIdx[i] = last;
+  }
+  for (let i = n - 1, last = -1; i >= 0; i--) {
+    if (mask[i]) last = i;
+    nextIdx[i] = last;
+  }
+  const ss = (x: number) => (x >= 1 ? 0 : 1 - x * x * (3 - 2 * x));
+  for (let i = 0; i < n; i++) {
+    if (mask[i]) {
+      out[i] = target(i);
+      continue;
+    }
+    let d = 0;
+    let wsum = 0;
+    for (const j of [prevIdx[i], nextIdx[i]]) {
+      if (j < 0) continue;
+      const w = ss(Math.abs(i - j) / L);
+      d += (target(j) - own[j]) * w;
+      wsum += w;
+    }
+    // Two boundaries close by: blend both offsets (weights already ≤ 1 each).
+    out[i] = own[i] + (wsum > 1 ? d / wsum : d);
+  }
+  return out;
+}
+
+/**
+ * One vertical profile for double track: where the tracks run parallel both rails take the same height
+ * (the higher of the two filtered ground profiles — LiDAR errors are pits — lightly smoothed, sampled
+ * along main-out and transferred to main-in by nearest-point projection); where they part, each blends
+ * smoothly back to its own filtered ground.
+ */
+export async function railProfiles(ctx: Ctx, out: SegmentTrack, inn: SegmentTrack, lineIdx: OsmIndex): Promise<{ out: number[]; in: number[] }> {
+  const oOut = await ownProfile(ctx, out, lineIdx);
+  const oIn = await ownProfile(ctx, inn, lineIdx);
+  const pOI = parallelMask(out.pts, inn.pts);
+  const merged = oOut.map((v, i) => (pOI.mask[i] ? Math.max(v, interpAt(oIn, pOI.sb[i])) : v));
+  const shared = gaussian1D(merged, 6);
+  const yOut = blendToOwn(oOut, (i) => shared[i], pOI.mask);
+  const pIO = parallelMask(inn.pts, out.pts);
+  const yIn = blendToOwn(oIn, (i) => interpAt(yOut, pIO.sb[i]), pIO.mask);
+  return { out: yOut, in: yIn };
+}
+
+export async function buildTrackData(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIndex, roads: RoadInternal[], yAbs: number[]): Promise<TrackBuild> {
+  const pts = seg.pts;
+  const cum = seg.cum;
+  const n = pts.length;
+  const tagAt = (i: number) => tagsAt(lineIdx, seg.raw, seg.rawS[i]);
+
+  const points: Vec3[] = pts.map((p, i) => [r2(p[0]), r2(yAbs[i] - ctx.originAlt), r2(p[1])]);
 
   // ── Surfaces.
   const surfVals = pts.map((_, i) => surfaceOf(tagAt(i)));
