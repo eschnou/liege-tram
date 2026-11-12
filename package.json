@@ -12,6 +12,7 @@
     "data": "node tools/pipeline/build.ts"
   },
   "dependencies": {
+    "polygon-clipping": "^0.15.7",
     "postprocessing": "^6.39.6",
     "three": "^0.187.0"
   },

@@ -76,3 +76,56 @@ Each module also owns `dev/<module>.html` + `dev/<module>.ts` (a sandbox built o
 - Final report: what you built, the public API as implemented, how you verified it (paths of screenshots worth
   looking at), known gaps, and any contract change you need. Keep it short and factual; say plainly what does
   not work yet.
+
+## World parts (city rendering)
+
+The city is rendered by independent **parts**, each in `src/render/world/<part>/index.ts` default-exporting a
+`WorldPartFactory` (contract and conventions: `src/render/world/types.ts` — read every comment). Parts are
+discovered and isolated by `src/render/world/index.ts`. Data: `public/data/world.json` (`WorldData`), statistics
+via `node tools/pipeline/validate.ts`, top-down debug maps in `shots/data/*.png`.
+
+| Part | Owns | Notes |
+|---|---|---|
+| `track` | rails, track bed (within 1.6 m of each centreline), turnouts, catenary poles and wires, tram signals, speed boards | catenary only inside `TrackData.catenary` |
+| `ground` | terrain, carriageways, kerbs, pavements, markings, plazas, parks, water, bridges, distant backdrop | everything outside the track's strip |
+| `buildings` | all `BuildingData` not claimed in `landmark-ids.ts` | façades, roofs, shopfronts, lit windows |
+| `vegetation` | `TreeData`, hedges, lawn detail, seasonal leaves | |
+| `furniture` | `FurnitureData` except `shelter`, `ticketMachine`, `tramSignal`, `catenaryPole`; street lighting | the ONLY part allowed real `PointLight`/`SpotLight`s (fixed-size pool) |
+| `stations` | platforms, shelters, totems, ticket machines, signage, passenger information | |
+| `landmarks` | hand-modelled buildings and monuments listed in `landmark-ids.ts` | |
+| `life` | vehicles, pedestrians, other trams (views of `src/core/life`) | |
+| `massing` | grey context blocks for sandboxes only | never shipped in the app |
+
+**Sandbox**: each part has `dev/world-<part>.html` + `.ts` built on `createWorldSandbox` from
+`src/render/world/harness.ts` (read its header: views `cab|chase|side|aerial|walk|orbit`, URL parameters
+`s`, `view`, `time`, `day`, `weather`, `q`, `parts`, `massing`, `hold`, `tram`, and `window.world` hooks incl.
+`whenReady()`, `stats()`, `cam()`, `teleport()`). The sandbox runs the real simulation on autopilot. Use
+`?massing=1` to see your part in context until the neighbouring parts exist, and try `?parts=<yours>,<theirs>`
+with the other real parts as they appear on disk. Screenshot recipe:
+`node tools/shot.mjs "dev/world-<part>.html?massing=1&view=cab&s=1200&time=15" shots/world-<part>/<name>.png --wait=9000 --eval="window.world.whenReady().then(() => window.world.stats())"`.
+The machine is shared by several agents: shots can be slow or interrupted by hot reload — just rerun.
+
+**Rules for every part**
+- Ground contact: Y always from `build.ground.heightAt(x, z)`; never from the Y stored in the data (bridges and
+  water excepted). Coplanar surfaces stack with `applyLayer`, real steps are real geometry (`DIM`).
+- Look at the real place first: `docs/reference/segment-guillemins-saint-lambert.md`, `docs/reference/line.md`
+  and the photographs in `docs/reference/photos/` (open them with the Read tool; they show rails in grass,
+  catenary poles, platforms, shelters, paving, façades, trees). Fetch more reference photos from Wikimedia Commons
+  when you need them (how: `docs/reference/photos/SOURCES.md`). Build what the photographs show, not a generic city.
+- The player sees the world mostly from the cab (eye 2.3 m above rail, looking along the track, 0–50 km/h), so
+  spend detail within ~40 m of the tracks and at eye level; simplify with distance (`BuildingData.trackDist`,
+  distance to `frame.focusPos`), and keep what is beyond `ctx.quality.drawDistance` out of the frame.
+- Chunk geometry spatially (merged meshes or instancing per ~150–250 m tile with correct bounding volumes so
+  frustum culling works); a few shared materials; textures procedural (canvas/shader) or small CC0 files.
+- Budgets when looking along the boulevard from the cab, `high` tier / `quest` tier — draw calls and triangles
+  **in view**: track 15 / 150k and 8 / 30k; ground 30 / 300k and 10 / 40k; buildings 60 / 800k and 20 / 80k;
+  vegetation 20 / 400k and 8 / 40k; furniture 30 / 200k and 10 / 30k; stations 15 / 100k and 6 / 20k;
+  landmarks 20 / 200k and 8 / 30k. Build time at load: a few hundred ms per part; if you need more, precompute
+  offline (a script under `tools/bake-<part>/` writing `public/data/<part>.*`) or time-slice, and report it.
+- Every `EnvState`: sunny noon, low sun, dusk, night, rain, snow. Ground-like surfaces use
+  `build.sky.applyWetness(material, …)`. Night levels (tone-mapped scene, see `src/render/env`): lamp-head
+  emissive ≈ 40, lit windows ≈ 1.2 × `env.windowsLit`, signs/displays 2–6; drive them from
+  `build.sky.uniforms` so nothing is updated per object per frame. Only `furniture` creates real lights.
+- Shadows: near geometry casts and receives; the sun shadow covers ~110 m around the focus, so do not make
+  distant chunks cast.
+- `update(frame)` must not allocate and should do almost nothing; no per-object JS work per frame.

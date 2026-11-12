@@ -7,7 +7,7 @@ import type { Group, Material, PerspectiveCamera, Vector3 } from 'three';
 import type { EnvState } from '../../core/contracts.ts';
 import type { Simulation } from '../../core/sim/index.ts';
 import type { TrackPath } from '../../core/track/index.ts';
-import type { GroundSampler } from '../../world/ground.ts';
+import type { GroundModel } from '../../world/ground.ts';
 import type { WorldData } from '../../world/schema.ts';
 import type { RenderContext } from '../context.ts';
 import type { createSkyEnvironment } from '../env/index.ts';
@@ -23,7 +23,7 @@ export interface WorldBuildContext {
    * the Y stored in the data, so that parts built independently meet without gaps. At a track centreline the
    * ground equals top-of-rail.
    */
-  ground: GroundSampler;
+  ground: GroundModel;
   /** Sky module: shared uniforms (wetness, night, …) and `applyWetness(material)` for ground-like surfaces. */
   sky: ReturnType<typeof createSkyEnvironment>;
   /** The running simulation (signals, trams, line). Always present: sandboxes run one on autopilot. */
