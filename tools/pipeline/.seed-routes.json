@@ -1,0 +1,4124 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11 87bfad18",
+  "osm3s": {
+    "timestamp_osm_base": "2026-11-12T14:10:21Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+
+{
+  "type": "relation",
+  "id": 18173306,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271441,
+      "role": "stop_entry_only"
+    },
+    {
+      "type": "way",
+      "ref": 1215260812,
+      "role": "platform_entry_only"
+    },
+    {
+      "type": "node",
+      "ref": 12805945723,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101141,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945725,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101142,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945727,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101143,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945728,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101146,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945730,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981310,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945733,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981309,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945735,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211079333,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945737,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209707969,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945738,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1228657361,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945740,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214977272,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945741,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214472881,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945747,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214473587,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945749,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214318557,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945750,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214263362,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945752,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213987499,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945755,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213217078,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945756,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211523468,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271437,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1262840980,
+      "role": "platform"
+    },
+    {
+      "type": "way",
+      "ref": 1210506990,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506986,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506987,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823984,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823985,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506989,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184376615,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639203,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472082,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823983,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184256298,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639201,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639199,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639197,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639210,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290083,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639208,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 914595383,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639206,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1213063915,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1464116114,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639194,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639192,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639190,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639188,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639187,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555768,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1571655490,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160539,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555766,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555763,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555762,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262817659,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555759,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555758,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555756,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555754,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555751,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262815059,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1384013966,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181703725,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1300961819,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522386,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783006,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783007,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181401412,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522385,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262808009,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522387,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463341,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181399049,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463342,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522392,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783008,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519737,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522391,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1280357286,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519733,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519735,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519731,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519729,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277654,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882693,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882695,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277656,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882697,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882699,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882701,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1214883689,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519725,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882703,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519723,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1300968801,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519722,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "description": "Deviated route during the Batte market",
+    "description:en": "Deviated route during the Batte market",
+    "description:fr": "Itinéraire dévié durant le marché de la Batte",
+    "description:nl": "Omgeleide route tijdens de Batte markt",
+    "from": "Standard",
+    "name": "Tram T1: Standard → Liège Expo",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "opening_hours": "Su 05:30-19:00",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Liège Expo",
+    "type": "route",
+    "via": "Féronstrée"
+  }
+},
+{
+  "type": "relation",
+  "id": 18173307,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271441,
+      "role": "stop_entry_only"
+    },
+    {
+      "type": "way",
+      "ref": 1215260812,
+      "role": "platform_entry_only"
+    },
+    {
+      "type": "node",
+      "ref": 12805945723,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101141,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945725,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101142,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945727,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101143,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945728,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101146,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945730,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981310,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945733,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981309,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945735,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211079333,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945737,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209707969,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945738,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1228657361,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945740,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214977272,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945741,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214472881,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945747,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214473587,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945749,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214318557,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945750,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214263362,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945752,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213987499,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945755,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213217078,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945745,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903933,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271439,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903930,
+      "role": "platform"
+    },
+    {
+      "type": "way",
+      "ref": 1210506990,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506986,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506987,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823984,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823985,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506989,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184376615,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639203,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472082,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823983,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184256298,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639201,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639199,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639197,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639210,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290083,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639208,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 914595383,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639206,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1213063915,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1464116114,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639194,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639192,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639190,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639188,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639187,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555768,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1571655490,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160539,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555766,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555763,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555762,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262817659,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555759,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555758,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555756,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555754,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555751,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262815059,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1384013966,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181703725,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1300961819,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522386,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783006,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783007,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181401412,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522385,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262808009,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522387,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463341,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181399049,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463342,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522392,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783008,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519737,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522391,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1280357286,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519733,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519735,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519731,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783000,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519719,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519716,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902782994,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519714,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "description": "Deviated route during the Batte market",
+    "description:en": "Deviated route during the Batte market",
+    "description:fr": "Itinéraire dévié durant le marché de la Batte",
+    "description:nl": "Omgeleide route tijdens de Batte markt",
+    "from": "Standard",
+    "name": "Tram T1: Standard → Coronmeuse",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "opening_hours": "Su 05:30-19:00",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Coronmeuse",
+    "type": "route",
+    "via": "Féronstrée",
+    "wikidata": "Q133832022"
+  }
+},
+{
+  "type": "relation",
+  "id": 18173310,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271438,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903931,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 10839298818,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903932,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945754,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213217079,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945753,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213987498,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945751,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214263363,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945748,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214318556,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945746,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214473588,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945742,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214472882,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945739,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214995641,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 11208371891,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1228657362,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945736,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209707970,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945734,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211079334,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945732,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214997774,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945731,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214996457,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945729,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101145,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945726,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101144,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945724,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101142,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945722,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101140,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271440,
+      "role": "stop_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1215260811,
+      "role": "platform_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1427519715,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902782993,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519717,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519718,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277653,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519732,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1280357285,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519734,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519736,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519738,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783002,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522390,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522389,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522388,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181399048,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463343,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262808008,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522385,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181401412,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783009,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783006,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522386,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181703726,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1384013965,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262815060,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555752,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555753,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555755,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555757,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555760,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160541,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555761,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555764,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555765,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160540,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1571655489,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555767,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639186,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639189,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639191,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639193,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639195,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639196,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639205,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639207,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290080,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290082,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639209,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639202,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639198,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639200,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639204,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184256299,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "from": "Coronmeuse",
+    "name": "Tram T1: Coronmeuse → Standard",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Standard",
+    "type": "route",
+    "wikidata": "Q133832022"
+  }
+},
+{
+  "type": "relation",
+  "id": 18173311,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271436,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209066496,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945757,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211523467,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945754,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213217079,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945753,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213987498,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945751,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214263363,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945748,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214318556,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945746,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214473588,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945742,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214472882,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945739,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214995641,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 11208371891,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1228657362,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945736,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209707970,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945734,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211079334,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945732,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214997774,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945731,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214996457,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945729,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101145,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945726,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101144,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945724,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101142,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945722,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101140,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271440,
+      "role": "stop_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1215260811,
+      "role": "platform_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1300968802,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519721,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1165345098,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1378269226,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519724,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882702,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519726,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1214883688,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882700,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882698,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882696,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277655,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882694,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882691,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783001,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519730,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519732,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1280357285,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519734,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519736,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519738,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783002,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522390,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522389,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522388,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181399048,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463343,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262808008,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522385,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181401412,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783009,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783006,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522386,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181703726,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1384013965,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262815060,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555752,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555753,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555755,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555757,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555760,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160541,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555761,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555764,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555765,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160540,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1571655489,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555767,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639186,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639189,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639191,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639193,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639195,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639196,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639205,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639207,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290080,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290082,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639209,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639202,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639198,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639200,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639204,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184256299,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "from": "Liège Expo",
+    "name": "Tram T1: Liège Expo → Standard",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Standard",
+    "type": "route",
+    "wikidata": "Q133832022"
+  }
+},
+{
+  "type": "relation",
+  "id": 18173312,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271441,
+      "role": "stop_entry_only"
+    },
+    {
+      "type": "way",
+      "ref": 1215260812,
+      "role": "platform_entry_only"
+    },
+    {
+      "type": "node",
+      "ref": 12805945723,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101141,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945725,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101142,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945727,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101143,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945728,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101146,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945730,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981310,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945733,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981309,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945735,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211079333,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945737,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209707969,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945738,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1228657361,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945740,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214977272,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945741,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214472881,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945747,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214473587,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 13135628236,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214999664,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945744,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213992889,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945752,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213987499,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945755,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213217078,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945745,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903933,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271439,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903930,
+      "role": "platform"
+    },
+    {
+      "type": "way",
+      "ref": 1210506990,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506986,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506987,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823984,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823985,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506989,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184376615,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639203,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472082,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823983,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184256298,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639201,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639199,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639197,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639210,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290083,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639208,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 914595383,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639206,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1213063915,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1464116114,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639194,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639192,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639190,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639188,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639187,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555768,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1571655490,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160539,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555766,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555763,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555762,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262817659,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555759,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555758,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555756,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555754,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555751,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262815059,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1384013966,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181703725,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519740,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783005,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522394,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519739,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262808007,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522393,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463342,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522392,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783008,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519737,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522391,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1280357286,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519733,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519735,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519731,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783000,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519719,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519716,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902782994,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519714,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "from": "Standard",
+    "name": "Tram T1: Standard → Coronmeuse",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Coronmeuse",
+    "type": "route",
+    "wikidata": "Q133832022"
+  }
+},
+{
+  "type": "relation",
+  "id": 18173313,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271441,
+      "role": "stop_entry_only"
+    },
+    {
+      "type": "way",
+      "ref": 1215260812,
+      "role": "platform_entry_only"
+    },
+    {
+      "type": "node",
+      "ref": 12805945723,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101141,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945725,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101142,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945727,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101143,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945728,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101146,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945730,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981310,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945733,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214981309,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945735,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211079333,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945737,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209707969,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945738,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1228657361,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945740,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214977272,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945741,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214472881,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945747,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214473587,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 13135628236,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214999664,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945744,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213992889,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945752,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213987499,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945755,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213217078,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945756,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211523468,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271437,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1262840980,
+      "role": "platform"
+    },
+    {
+      "type": "way",
+      "ref": 1210506990,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506986,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506987,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823984,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823985,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1210506989,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184376615,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639203,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1284472082,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262823983,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184256298,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639201,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639199,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639197,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639210,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290083,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639208,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290081,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 914595383,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639206,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1213063915,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1464116114,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639194,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639192,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639190,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639188,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639187,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555768,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1571655490,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160539,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555766,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555763,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555762,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262817659,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555759,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555758,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555756,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555754,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555751,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262815059,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1384013966,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181703725,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519740,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783005,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522394,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519739,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262808007,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522393,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463342,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522392,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783008,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519737,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522391,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1280357286,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519733,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519735,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519731,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519729,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277654,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882693,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882695,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277656,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882697,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882699,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882701,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1214883689,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519725,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882703,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519723,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1300968801,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519722,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "from": "Standard",
+    "name": "Tram T1: Standard → Liège Expo",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Liège Expo",
+    "type": "route",
+    "wikidata": "Q133832022"
+  }
+},
+{
+  "type": "relation",
+  "id": 19000740,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271438,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903931,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 10839298818,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903932,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945756,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211523468,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271437,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1262840980,
+      "role": "platform"
+    },
+    {
+      "type": "way",
+      "ref": 1427519715,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902782993,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519717,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519718,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902782999,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519728,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882692,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882695,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277656,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882697,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882699,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882701,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1214883689,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519725,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882703,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519723,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1300968801,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519722,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "from": "Coronmeuse",
+    "name": "Tram T1: Coronmeuse → Liège Expo",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Liège Expo",
+    "type": "route",
+    "wikidata": "Q133832022"
+  }
+},
+{
+  "type": "relation",
+  "id": 19000741,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271435,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209066496,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945757,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211523467,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945754,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213217079,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945753,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1213987498,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945751,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214263363,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945748,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214318556,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945746,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214473588,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945742,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214472882,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945739,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214995641,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 11208371891,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1228657362,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945736,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209707970,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945734,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211079334,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945732,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214997774,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945731,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1214996457,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945729,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101145,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945726,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101144,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945724,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101142,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945722,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1215101140,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271440,
+      "role": "stop_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1215260811,
+      "role": "platform_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1427519720,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1300968803,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1378269226,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519724,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882702,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519726,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1214883688,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882700,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882698,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882696,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277655,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882694,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882691,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783001,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519730,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519732,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1280357285,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519734,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519736,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519738,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783002,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522390,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522389,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522388,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181399048,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1503463343,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262808008,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522385,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181401412,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783009,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783006,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427522386,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181703726,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1384013965,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1262815060,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555752,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555753,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555755,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555757,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555760,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160541,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555761,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555764,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555765,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1182160540,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1571655489,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1424555767,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639186,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639189,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639191,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639193,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639195,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639196,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639205,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639207,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290080,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1297290082,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639209,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639202,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639198,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639200,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1422639204,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1184256299,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "from": "Liège Expo",
+    "name": "Tram T1: Liège Expo → Standard",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Standard",
+    "type": "route",
+    "wikidata": "Q133832022"
+  }
+},
+{
+  "type": "relation",
+  "id": 21294643,
+  "members": [
+    {
+      "type": "node",
+      "ref": 12258271435,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1209066496,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945757,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1211523467,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12805945745,
+      "role": "stop"
+    },
+    {
+      "type": "way",
+      "ref": 1187903933,
+      "role": "platform"
+    },
+    {
+      "type": "node",
+      "ref": 12258271439,
+      "role": "stop_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1187903930,
+      "role": "platform_exit_only"
+    },
+    {
+      "type": "way",
+      "ref": 1427519720,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1300968803,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1378269226,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519724,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882702,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519726,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1214883688,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882700,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882698,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882696,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1181277655,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882694,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1208882690,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519727,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902783003,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519719,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519716,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 902782994,
+      "role": ""
+    },
+    {
+      "type": "way",
+      "ref": 1427519714,
+      "role": ""
+    }
+  ],
+  "tags": {
+    "colour": "#D50911",
+    "colour:text": "#FFFFFF",
+    "from": "Liège Expo",
+    "name": "Tram T1: Liège Expo → Coronmeuse",
+    "network": "TECL",
+    "network:wikidata": "Q3512078",
+    "network:wikipedia": "fr:TEC Liège-Verviers",
+    "operator": "TEC",
+    "operator:wikidata": "Q366922",
+    "operator:wikipedia": "fr:Opérateur de transport de Wallonie",
+    "public_transport:version": "2",
+    "ref": "T1",
+    "route": "tram",
+    "to": "Coronmeuse",
+    "type": "route",
+    "wikidata": "Q133832022"
+  }
+}
+
+  ]
+}
