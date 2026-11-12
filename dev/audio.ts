@@ -100,6 +100,11 @@ const E: [string, SimEvent][] = [
   ['collision car', { type: 'collision', with: 'car', speed: 6 }], ['collision ped', { type: 'collision', with: 'pedestrian', speed: 3 }],
   ['thunder 300 m', { type: 'thunder', distance: 300 }], ['thunder 3 km', { type: 'thunder', distance: 3000 }],
   ['announce fr', { type: 'announcement', text: 'Prochain arrêt : Place Saint-Lambert', lang: 'fr' }],
+  ['announce Sauvenière', { type: 'announcement', text: 'Prochain arrêt : Sauvenière', lang: 'fr' }],
+  ['announce terminus', { type: 'announcement', text: 'Terminus : Place Saint-Lambert. Tous les voyageurs descendent.', lang: 'fr' }],
+  ['announce welcome', { type: 'announcement', text: 'Bienvenue à bord. Ligne T1, direction Coronmeuse.', lang: 'fr' }],
+  ['announce unknown (speechSynthesis)', { type: 'announcement', text: 'Prochain arrêt : Lieu inconnu', lang: 'fr' }],
+  ['emergency (gong pattern)', { type: 'emergencyBrake', on: true }],
 ];
 buttons(sEv, E.map(([n, e]) => [n, ev(e)] as [string, () => void]));
 
@@ -134,6 +139,7 @@ async function ensure(): Promise<void> {
     (window as unknown as { audio: AudioEngine }).audio = audio;
   }
   await audio.resume();
+  void audio.samples.ready.then(() => ($('status').textContent = `audio running, samples: ${audio!.samples.enabled ? audio!.samples.loaded().length + ' decoded' : 'off'}`));
   $('status').textContent = 'audio running';
 }
 $('start').onclick = () => void ensure();

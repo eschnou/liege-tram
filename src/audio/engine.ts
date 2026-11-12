@@ -11,7 +11,9 @@ import { createRolling } from './modules/rolling.ts';
 import { createSqueal } from './modules/squeal.ts';
 import { createTraction } from './modules/traction.ts';
 import { createCreaks, createHvac, createPantograph, createWind, createWipers } from './modules/vehicle.ts';
+import { createSampleBeds } from './modules/beds.ts';
 import { createAmbience, createRain, createThunder } from './modules/world.ts';
+import { Samples } from './samples.ts';
 import { createSpatial } from './spatial.ts';
 import type { AudioEngine, AudioFrame, AudioOptions, GroupName } from './types.ts';
 
@@ -33,6 +35,9 @@ export function createAudio(opts: AudioOptions = {}): AudioEngine {
   const d: Derived = { now: 0, dt: 0, speed: 0, powered: false, onLine: false, cab: 0, frame: null as unknown as AudioFrame };
   const rig: Rig = { kit, buses, rng, d };
 
+  // sample layer: on by default only for a live context in a browser; offline checks opt in with `samples`
+  const wantSamples = opts.samples ?? (!opts.context && typeof location !== 'undefined');
+  const samples = new Samples(ctx, wantSamples === true ? {} : wantSamples);
   const spatial = createSpatial(rig, bufs, opts.maxSpatialVoices ?? 10);
   const speechOn = (opts.speech ?? true) && !offline;
   const modules: AudioModule[] = [
@@ -45,17 +50,18 @@ export function createAudio(opts: AudioOptions = {}): AudioEngine {
     createCreaks(rig, bufs),
     createPantograph(rig, bufs),
     createWipers(rig, bufs),
-    createDoors(rig, bufs),
-    createChimes(rig, bufs),
-    createBell(rig, bufs),
-    createHorn(rig),
+    createDoors(rig, bufs, samples),
+    createChimes(rig, bufs, samples),
+    createBell(rig, bufs, samples),
+    createHorn(rig, samples),
     createAlerts(rig, bufs),
     createCabFx(rig, bufs),
     createImpacts(rig, bufs),
-    createAnnounce(rig, bufs, speechOn, () => volume),
+    createAnnounce(rig, bufs, speechOn, () => volume, samples),
     createRain(rig, bufs),
     createThunder(rig, bufs),
-    createAmbience(rig, bufs),
+    createAmbience(rig, bufs, samples),
+    createSampleBeds(rig, samples),
   ];
 
   let cab = -1;
@@ -100,6 +106,7 @@ export function createAudio(opts: AudioOptions = {}): AudioEngine {
       buses.setVolume(volume);
     },
     spatial: spatial.api,
+    samples,
     dispose() {
       if (disposed) return;
       disposed = true;

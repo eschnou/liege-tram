@@ -8,8 +8,9 @@ import { Sm } from '../graph.ts';
 import { clamp, pickVoice, SPEECH_LANG } from '../mapping.ts';
 import type { AudioModule, Rig } from '../module.ts';
 import { RepeatScheduler } from '../scheduling.ts';
+import { LoopVoice, type Samples } from '../samples.ts';
 
-export function createDoors(rig: Rig, bufs: Buffers): AudioModule {
+export function createDoors(rig: Rig, bufs: Buffers, samples: Samples): AudioModule {
   const { kit, buses } = rig;
   const ctx = kit.ctx;
   const out = buses.tramOut('doors', { cab: 0.7, ext: 0.9, path: 'body', extPos: 'mid' });
@@ -32,12 +33,15 @@ export function createDoors(rig: Rig, bufs: Buffers): AudioModule {
         s.prev = st.open;
         s.rate += (dv - s.rate) * Math.min(1, d.dt / 0.06);
         const r = clamp(s.rate / 0.7, 0, 1.5);
+        // the sampled door recordings already contain the motor, hiss and end thump
+        const sampled = samples.has('door-open') && samples.has('door-close');
+        const k = sampled ? 0 : 1;
         s.f.set(120 + 130 * r, 0.04);
-        s.a.set(r > 0.05 ? 0.035 * Math.min(1, r * 1.5) : 0, 0.03);
-        s.nA.set(r > 0.05 ? 0.5 * Math.min(1, r) : 0, 0.04);
+        s.a.set(r > 0.05 ? 0.035 * Math.min(1, r * 1.5) * k : 0, 0.03);
+        s.nA.set(r > 0.05 ? 0.5 * Math.min(1, r) * k : 0, 0.04);
         if (st.phase !== s.prevPhase) {
-          if (st.phase === 'open' && s.prevPhase === 'opening') kit.shot(bufs.doorStop(), s.pan, d.now, 0.2);
-          if (st.phase === 'closed' && s.prevPhase === 'closing') {
+          if (!sampled && st.phase === 'open' && s.prevPhase === 'opening') kit.shot(bufs.doorStop(), s.pan, d.now, 0.2);
+          if (!sampled && st.phase === 'closed' && s.prevPhase === 'closing') {
             kit.shot(bufs.doorSeal(), s.pan, d.now, 0.3);
             kit.shot(bufs.latch(), s.pan, d.now + 0.06, 0.3);
           }
@@ -48,6 +52,11 @@ export function createDoors(rig: Rig, bufs: Buffers): AudioModule {
     onEvent(e: SimEvent, d) {
       if (e.type === 'doorMotion') {
         const s = sides[e.side === 'left' ? 0 : 1]!;
+        const rec = samples.get(e.opening ? 'door-open' : 'door-close');
+        if (rec && samples.has('door-open') && samples.has('door-close')) {
+          kit.shot(rec, s.pan, d.now, 0.55, 0.985 + 0.03 * rig.rng());
+          return;
+        }
         kit.shot(bufs.pssht(), s.pan, d.now, 0.15);
         kit.shot(bufs.latch(), s.pan, d.now + 0.05, 0.4);
       }
@@ -55,15 +64,23 @@ export function createDoors(rig: Rig, bufs: Buffers): AudioModule {
   };
 }
 
-export function createChimes(rig: Rig, bufs: Buffers): AudioModule {
+export function createChimes(rig: Rig, bufs: Buffers, samples: Samples): AudioModule {
   const { kit, buses } = rig;
   const out = buses.tramOut('chimes', { cab: 0.6, ext: 0.8, path: 'body', extPos: 'mid' });
   const sched = new RepeatScheduler();
   let warnUntil = 0;
   const times: number[] = [];
+  const beeps = new LoopVoice(kit.ctx, out);
   return {
     update(f, d) {
       const warn = f.tram.doorsLeft.phase === 'warning' || f.tram.doorsRight.phase === 'warning' || d.now < warnUntil;
+      const rec = samples.get('door-warning');
+      if (rec) {
+        // sampled beep train loops while the warning lasts
+        if (warn && !beeps.active) beeps.start(rec, samples.entry('door-warning')!, 0.4, 0.005);
+        else if (!warn && beeps.active) beeps.stop(0.04);
+        return;
+      }
       sched.setHeld(warn, d.now);
       times.length = 0;
       sched.tick(d.now, 0.06, 0.36, times);
@@ -71,15 +88,19 @@ export function createChimes(rig: Rig, bufs: Buffers): AudioModule {
     },
     onEvent(e: SimEvent, d) {
       if (e.type !== 'doorChime') return;
-      if (e.kind === 'release') kit.shot(bufs.chimeRelease(), out, d.now, 0.4);
-      else if (e.kind === 'open') kit.shot(bufs.chimeOpen(), out, d.now, 0.4);
-      else if (e.kind === 'closed') kit.shot(bufs.chimeClosed(), out, d.now, 0.35);
+      const pick = (id: string, synth: () => AudioBuffer, gain: number) => {
+        const rec = samples.get(id);
+        kit.shot(rec ?? synth(), out, d.now, rec ? gain * 1.1 : gain);
+      };
+      if (e.kind === 'release') pick('chime-release', bufs.chimeRelease, 0.4);
+      else if (e.kind === 'open') pick('chime-open', bufs.chimeOpen, 0.4);
+      else if (e.kind === 'closed') pick('chime-closed', bufs.chimeClosed, 0.35);
       else if (e.kind === 'closeWarning') warnUntil = d.now + 2.2;
     },
   };
 }
 
-export function createBell(rig: Rig, bufs: Buffers): AudioModule {
+export function createBell(rig: Rig, bufs: Buffers, samples: Samples): AudioModule {
   const { kit, buses } = rig;
   const out = buses.tramOut('bell', { cab: 0.7, ext: 0.9, path: 'body', extPos: 'front' });
   const sched = new RepeatScheduler();
@@ -93,19 +114,26 @@ export function createBell(rig: Rig, bufs: Buffers): AudioModule {
       sched.setHeld(held, d.now);
       times.length = 0;
       sched.tick(d.now, 0.06, 0.3, times);
-      for (const t of times) kit.shot(bufs.bell(n % 2), out, t, 0.12, 1);
-      n += times.length;
+      for (const t of times) {
+        const rec = samples.get(n % 2 ? 'gong-b' : 'gong-a');
+        if (rec) kit.shot(rec, out, t, 0.2, 0.98 + 0.04 * rig.rng());
+        else kit.shot(bufs.bell(n % 2), out, t, 0.12, 1);
+        n++;
+      }
     },
-    onEvent(e: SimEvent) {
+    onEvent(e: SimEvent, d) {
       if (e.type === 'bell') {
         usesEvents = true;
         held = e.on;
+      } else if (e.type === 'emergencyBrake' && e.on) {
+        const rec = samples.get('gong-pattern');
+        if (rec) kit.shot(rec, out, d.now + 0.05, 0.3);
       }
     },
   };
 }
 
-export function createHorn(rig: Rig): AudioModule {
+export function createHorn(rig: Rig, samples: Samples): AudioModule {
   const { kit, buses } = rig;
   const ctx = kit.ctx;
   const out = buses.tramOut('horn', { cab: 0.5, ext: 1.0, path: 'body', extPos: 'front' });
@@ -123,10 +151,17 @@ export function createHorn(rig: Rig): AudioModule {
   const gA = new Sm(g.gain, ctx, 0, 1e-4);
   let usesEvents = false;
   let on = false;
+  const sampled = new LoopVoice(kit.ctx, out);
   return {
     update(f) {
       if (!usesEvents) on = f.controls.horn;
-      gA.set(on ? 0.5 : 0, on ? 0.02 : 0.05);
+      const rec = samples.get('horn');
+      // recorded horn: attack + sustain loop, released with a short fade; the synthesised one is gated off
+      if (rec) {
+        if (on && !sampled.active) sampled.start(rec, samples.entry('horn')!, 0.7, 0.004);
+        else if (!on && sampled.active) sampled.stop(samples.entry('horn')?.release ?? 0.06);
+      } else if (sampled.active && !on) sampled.stop(0.05);
+      gA.set(on && !rec ? 0.5 : 0, on ? 0.02 : 0.05);
     },
     onEvent(e: SimEvent) {
       if (e.type === 'horn') {
@@ -211,36 +246,58 @@ export function createImpacts(rig: Rig, bufs: Buffers): AudioModule {
 }
 
 /** Passenger information: synthesised chime, then speechSynthesis (French voice if available). */
-export function createAnnounce(rig: Rig, bufs: Buffers, enableSpeech: boolean, getVolume: () => number): AudioModule {
+export function createAnnounce(rig: Rig, bufs: Buffers, enableSpeech: boolean, getVolume: () => number, samples: Samples): AudioModule {
   const { kit, buses } = rig;
   const out = buses.tramOut('announce', { cab: 0.5, ext: 0.12, path: 'body', extPos: 'mid' });
   const bp = kit.filt('bandpass', 1500, 0.35);
   bp.connect(out);
   const synth = typeof speechSynthesis !== 'undefined' && enableSpeech ? speechSynthesis : null;
   let pending = 0;
+  let lastDoorMsg = -99;
+  const speak = (text: string, lang: 'fr' | 'nl' | 'en', delayMs: number) => {
+    if (!synth || pending >= 3) return;
+    pending++;
+    setTimeout(() => {
+      try {
+        const u = new SpeechSynthesisUtterance(text);
+        const v = pickVoice(synth.getVoices(), lang);
+        if (v) u.voice = v;
+        u.lang = v?.lang ?? SPEECH_LANG[lang];
+        u.rate = 0.95;
+        u.volume = clamp(getVolume() * (rig.d.cab > 0.5 ? 0.8 : 0.3), 0, 1);
+        u.onend = u.onerror = () => void pending--;
+        synth.speak(u);
+      } catch {
+        pending--;
+      }
+    }, delayMs);
+  };
   return {
     update() {},
     onEvent(e: SimEvent, d) {
-      if (e.type !== 'announcement') return;
-      kit.shot(bufs.paChime(), bp, d.now, 0.45);
-      if (!synth || pending >= 3) return;
-      const text = e.text;
-      const lang = e.lang;
-      pending++;
-      setTimeout(() => {
-        try {
-          const u = new SpeechSynthesisUtterance(text);
-          const v = pickVoice(synth.getVoices(), lang);
-          if (v) u.voice = v;
-          u.lang = v?.lang ?? SPEECH_LANG[lang];
-          u.rate = 0.95;
-          u.volume = clamp(getVolume() * (rig.d.cab > 0.5 ? 0.8 : 0.3), 0, 1);
-          u.onend = u.onerror = () => void pending--;
-          synth.speak(u);
-        } catch {
-          pending--;
+      if (e.type === 'doorChime' && e.kind === 'closeWarning') {
+        // real trams voice "Attention, fermeture des portes" with the warning beeps
+        const rec = samples.get('svc-doors-closing');
+        if (rec && d.now - lastDoorMsg > 6) {
+          lastDoorMsg = d.now;
+          kit.shot(rec, bp, d.now + 0.2, 0.6);
         }
-      }, 1500);
+        return;
+      }
+      if (e.type !== 'announcement') return;
+      const recChime = samples.get('pa-chime');
+      kit.shot(recChime ?? bufs.paChime(), bp, d.now, recChime ? 0.5 : 0.45);
+      const voiceAt = d.now + (recChime ? 1.6 : 1.5);
+      const id = samples.announcementId(e.text);
+      if (id) {
+        const play = (b: AudioBuffer) => void kit.shot(b, bp, Math.max(voiceAt, kit.ctx.currentTime), 0.6);
+        const have = samples.get(id);
+        if (have) return play(have);
+        // not decoded yet: fetch now, the chime is still ringing; fall back to the browser voice on failure
+        void samples.request(id).then((b) => (b ? play(b) : speak(e.text, e.lang, 0)));
+        return;
+      }
+      speak(e.text, e.lang, 1500);
     },
   };
 }

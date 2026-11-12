@@ -7,6 +7,7 @@ import type { Buffers } from '../buffers.ts';
 import { Sm } from '../graph.ts';
 import { ambienceMix, clamp, smoothstep, type AmbienceMix } from '../mapping.ts';
 import type { AudioModule, Rig } from '../module.ts';
+import type { Samples } from '../samples.ts';
 
 export function createRain(rig: Rig, bufs: Buffers): AudioModule {
   const { kit, buses } = rig;
@@ -97,7 +98,7 @@ export function createThunder(rig: Rig, bufs: Buffers): AudioModule {
   };
 }
 
-export function createAmbience(rig: Rig, bufs: Buffers): AudioModule {
+export function createAmbience(rig: Rig, bufs: Buffers, samples?: Samples): AudioModule {
   const { kit, buses } = rig;
   const ctx = kit.ctx;
   const out = buses.worldOut('ambience');
@@ -126,10 +127,12 @@ export function createAmbience(rig: Rig, bufs: Buffers): AudioModule {
       const e = f.env;
       ambienceMix(e.timeOfDay, e.rain, f.greenery ?? 0.3, e.wetness, e.snow, mix);
       const damp = 1 - 0.35 * e.fog - 0.5 * e.snow;
-      trA.set(mix.traffic * 0.085, 1.0);
-      tmA.set(mix.traffic * 0.02 * damp, 1.0);
+      // the sampled street/night beds carry part of the city bed: thin the synthesised traffic when they are loaded
+      const sk = samples?.has('street-day') ? 0.55 : 1;
+      trA.set(mix.traffic * 0.085 * sk, 1.0);
+      tmA.set(mix.traffic * 0.02 * damp * sk, 1.0);
       tyA.set(mix.traffic * mix.wetTyres * 0.014 * damp, 1.0);
-      niA.set(mix.night * 0.05, 1.5);
+      niA.set(mix.night * 0.05 * (samples?.has('night-city') ? 0.5 : 1), 1.5);
       // birds
       if (mix.birds > 0.02) {
         birdTimer -= d.dt;

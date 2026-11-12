@@ -20,6 +20,10 @@ export interface Scenario {
   /** Called every step after update (spatial emitter motion). */
   tick?: (t: number, audio: ReturnType<typeof createAudio>) => void;
   solo?: GroupName[];
+  /** Enable the sample layer (loads /assets/audio) and wait for it before rendering. */
+  samples?: boolean;
+  /** Extra sample ids / kinds to decode before rendering (announcements, beds). */
+  preload?: (string | 'bed' | 'announcement')[];
 }
 
 export const SR = 44100;
@@ -38,7 +42,11 @@ export async function renderScenario(sc: Scenario, seed = 1): Promise<Rendered> 
   const len = Math.ceil(sc.duration * SR);
   const ctx = new OfflineAudioContext(2, len, SR);
   const t0 = performance.now();
-  const audio = createAudio({ context: ctx, speech: false, seed, masterVolume: 0.8 });
+  const audio = createAudio({ context: ctx, speech: false, seed, masterVolume: 0.8, samples: sc.samples ?? false });
+  if (sc.samples) {
+    await audio.samples.ready;
+    for (const p of sc.preload ?? []) await audio.samples.preload(p === 'bed' || p === 'announcement' ? p : [p]);
+  }
   const buildMs = performance.now() - t0;
   audio.debug.solo(sc.solo ?? null);
   sc.setup?.(audio);
@@ -78,6 +86,53 @@ const frameWith = (fn: (f: AudioFrame, t: number) => void) => {
     return f;
   };
 };
+
+function samplesScenario(on: boolean): Scenario {
+  const ann = (t: number, text: string): { t: number; e: SimEvent } => ({ t, e: { type: 'announcement', text, lang: 'fr' } });
+  return {
+    name: on ? 'samples' : 'samplesOff', duration: 26, samples: on,
+    solo: ['announce', 'bell', 'horn', 'doors', 'chimes'],
+    preload: ['announcement', 'bed'],
+    frame: (() => {
+      const f = baseFrame();
+      return (t: number) => {
+        const op = t < 15 ? 0 : t < 17.4 ? (t - 15) / 2.4 : t < 20 ? 1 : t < 23 ? 1 - (t - 20) / 3 : 0;
+        const ph = t < 15 ? 'closed' : t < 17.4 ? 'opening' : t < 18.5 ? 'open' : t < 20.5 ? 'warning' : t < 23 ? 'closing' : 'closed';
+        f.tram.doorsLeft = { phase: ph, open: op };
+        f.tram.doorsRight = { phase: ph, open: op };
+        f.listener.inCab = t < 12 || t > 24;
+        return f;
+      };
+    })(),
+    events: [
+      ann(0.5, 'Prochain arrêt : Sauvenière'), ann(5.5, 'Terminus : Place Saint-Lambert. Tous les voyageurs descendent.'), ann(11, 'Texte inconnu du manifeste'),
+      { t: 8.5, e: { type: 'bell', on: true } }, { t: 10.2, e: { type: 'bell', on: false } },
+      { t: 13, e: { type: 'horn', on: true } }, { t: 14.4, e: { type: 'horn', on: false } },
+      { t: 14.8, e: { type: 'doorChime', kind: 'release' } }, { t: 15, e: { type: 'doorMotion', side: 'left', opening: true } }, { t: 17.4, e: { type: 'doorChime', kind: 'open' } },
+      { t: 20, e: { type: 'doorChime', kind: 'closeWarning' } }, { t: 20.6, e: { type: 'doorMotion', side: 'left', opening: false } }, { t: 23.3, e: { type: 'doorChime', kind: 'closed' } },
+    ],
+  };
+}
+
+function bedsScenario(on: boolean): Scenario {
+  // [from s, time of day, greenery, openness, speed m/s, rain, doors open]
+  const K: [number, number, number, number, number, number, number][] = [
+    [0, 7, 0.9, 0.5, 9, 0, 0], [8, 12, 0.1, 0.5, 11, 0, 0], [16, 14, 0.05, 0.9, 3, 0, 0], [24, 14, 0.1, 0.6, 0, 0, 1],
+    [32, 18.5, 0.1, 0.5, 9, 0, 0], [40, 23.5, 0.1, 0.5, 9, 0, 0], [48, 12, 0.1, 0.5, 9, 0.3, 0], [56, 12, 0.1, 0.5, 9, 0.9, 0],
+  ];
+  return {
+    name: on ? 'beds' : 'bedsOff', duration: 64, samples: on, solo: ['ambience', 'rain'], preload: ['bed'],
+    frame: (() => {
+      const f = baseFrame();
+      return (t: number) => {
+        const k = K.filter((r) => r[0] <= t).pop()!;
+        f.env.timeOfDay = k[1]; f.greenery = k[2]; f.openness = k[3]; setSpeed(f.tram, k[4], 0.1);
+        f.env.rain = k[5]; f.env.wetness = k[5]; f.tram.doorsLeft = { phase: k[6] ? 'open' : 'closed', open: k[6] };
+        return f;
+      };
+    })(),
+  };
+}
 
 export const SCENARIOS: Record<string, () => Scenario> = {
   /** Standstill, powered: pantograph raise at 0.5 s then aux/HVAC hum. */
@@ -183,6 +238,13 @@ export const SCENARIOS: Record<string, () => Scenario> = {
       { t: 4, e: { type: 'doorChime', kind: 'closeWarning' } }, { t: 5, e: { type: 'doorMotion', side: 'left', opening: false } }, { t: 6.9, e: { type: 'doorChime', kind: 'closed' } },
     ],
   }),
+  /** Recorded announcements and effects (PA chime + voice, doors, gong, horn) driven by the same events as the procedural ones. */
+  samples: () => samplesScenario(true),
+  /** Same events with the sample layer off: the procedural reference for level comparison. */
+  samplesOff: () => samplesScenario(false),
+  /** Sampled beds across the day: morning park, noon street, pedestrian zone, dusk, night, then light and heavy rain. */
+  beds: () => bedsScenario(true),
+  bedsOff: () => bedsScenario(false),
   /** Full scripted demo run. */
   demo: () => demoScenario(),
   /** Worst case: everything at once (loudness / clipping check). */

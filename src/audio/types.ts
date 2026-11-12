@@ -1,3 +1,4 @@
+import type { SamplesApi, SamplesOptions } from './samples.ts';
 import type { EnvState, SimEvent, TrackSurface, TramControlState, TramState, Vec3 } from '../core/contracts.ts';
 
 /** Everything the audio engine needs for one frame. Built by the app from core state; plain data. */
@@ -43,6 +44,12 @@ export interface AudioOptions {
   speech?: boolean;
   /** Random seed for procedural buffers. */
   seed?: number;
+  /**
+   * Sample layer (pre-recorded announcements, effects and beds from `/assets/audio/manifest.json`).
+   * Default: on for a live AudioContext in a browser, off for offline contexts and tests. `false` forces off;
+   * `true` or an object forces on (`baseUrl`, or a `manifest`/`buffers` to inject). Missing files fall back to procedural sound.
+   */
+  samples?: boolean | SamplesOptions;
 }
 
 /** Sound groups, individually solo-able for measurement. */
@@ -60,6 +67,8 @@ export interface AudioEngine {
   onEvent(e: SimEvent): void;
   setMasterVolume(v: number): void;
   spatial: SpatialApi;
+  /** Sample layer status; `await engine.samples.ready` before rendering offline. */
+  samples: SamplesApi;
   dispose(): void;
   /** Measurement helpers. */
   debug: {
