@@ -9,3 +9,5 @@ public/data/debug*.svg
 public/data/ground.bin
 public/data/ground.json
 .idea
+.env
+.env.*
