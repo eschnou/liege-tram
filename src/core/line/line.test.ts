@@ -260,6 +260,38 @@ describe('rules', () => {
   });
 });
 
+describe('pantograph rule', () => {
+  const penalties = (r: ReturnType<typeof setup>) => r.of('score').filter((e) => e.reason.includes('Pantographe'));
+
+  it('penalises a pantograph raised outside the wire once per episode, not a correctly managed one', () => {
+    // main-out: no wire before s = 330; the tram stands at s = 150 on battery
+    const r = setup({ s: 150, powered: true });
+    expect(r.tram.state.pantograph).toBe(1); // reset(150, powered) puts the arm up: no wire
+    expect(r.tram.pantographOffWire).toBe(true);
+    r.manual(6, manualControls({ pantographUp: true }));
+    expect(penalties(r)).toHaveLength(1);
+    expect(penalties(r)[0].delta).toBeLessThan(0);
+    expect(r.line.score.rules).toBeLessThan(0);
+    r.manual(10, manualControls({ pantographUp: true }));
+    expect(penalties(r)).toHaveLength(1); // still the same episode
+    r.manual(4, manualControls({ pantographUp: false }));
+    expect(r.tram.pantographOffWire).toBe(false);
+    r.manual(6, manualControls({ pantographUp: true })); // raises it again off the wire: a new episode
+    expect(penalties(r)).toHaveLength(2);
+  });
+
+  it('a brief raise does not count, and the autopilot never earns the penalty over the whole line', () => {
+    const r = setup({ s: 150, powered: false });
+    r.manual(2, manualControls({ pantographUp: true })); // still rising
+    r.manual(1, manualControls({ pantographUp: false }));
+    expect(penalties(r)).toHaveLength(0);
+    const q = setup({ s: 150, powered: false });
+    q.auto(900, () => q.line.view.finished);
+    expect(penalties(q)).toHaveLength(0);
+    expect(q.line.score.violations).toBe(0);
+  });
+});
+
 describe('HUD view and timetable', () => {
   it('exposes next stop distance, limits and schedule deviation', () => {
     const r = setup();

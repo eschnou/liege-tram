@@ -98,6 +98,12 @@ export interface Assists {
   autoDeadman: boolean;
   /** Pantograph raised and reverser set forward at start (and whenever this assist is switched on / `reset()`). */
   autoStart: boolean;
+  /**
+   * Pantograph raised under wire and lowered on catenary-free sections, automatically (default on). Needs the app to
+   * feed `input.setCatenary(hasCatenary)` every frame; the manual toggle is then overridden each frame. Without any
+   * `setCatenary` call the assist does nothing.
+   */
+  autoPantograph: boolean;
   /** Left/right door keys both release/withdraw release of both sides. */
   simplifiedDoors: boolean;
 }
@@ -138,6 +144,12 @@ export interface Input {
   addSource(src: InputSource): () => void;
   /** Disable while a menu is open: momentary controls are released; only Escape / help keys stay live. */
   setEnabled(enabled: boolean): void;
+  /**
+   * Feed for the `autoPantograph` assist, call it every frame: whether there is overhead wire where the pantograph
+   * should be in about 3 to 4 s (e.g. `track.hasCatenaryAt(tram.pantographS + max(v, 2) * 3.5)` for the raise and the
+   * wire end just ahead of the arm for the lowering: simplest is that one lookahead sample). `undefined` = unknown.
+   */
+  setCatenary(hasCatenary: boolean | undefined): void;
   /** Mutable assist flags; call `setAssists` to change them so the auto-start assist applies. */
   readonly assists: Assists;
   setAssists(a: Partial<Assists>): void;

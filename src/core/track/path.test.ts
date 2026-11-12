@@ -5,6 +5,28 @@ import type { TrackData } from '../../world/schema.ts';
 
 const track = createTrackPath(makeTestTrack());
 
+describe('catenary', () => {
+  it('is present everywhere when the data has no catenary ranges', () => {
+    const t = createTrackPath(makeStraightTrack(500));
+    for (const s of [-10, 0, 250, 500, 900]) expect(t.hasCatenaryAt(s)).toBe(true);
+  });
+
+  it('follows the catenary ranges of the test track (merged, inclusive of the ends)', () => {
+    expect(track.hasCatenaryAt(0)).toBe(false);
+    expect(track.hasCatenaryAt(329)).toBe(false);
+    expect(track.hasCatenaryAt(331)).toBe(true);
+    expect(track.hasCatenaryAt(700)).toBe(true);
+    expect(track.hasCatenaryAt(1049)).toBe(true);
+    expect(track.hasCatenaryAt(1051)).toBe(false);
+    expect(track.hasCatenaryAt(1400)).toBe(false);
+    const merged = createTrackPath(makeStraightTrack(1000, { catenary: [{ s0: 400, s1: 600 }, { s0: 100, s1: 300 }, { s0: 250, s1: 420 }] }));
+    expect(merged.hasCatenaryAt(50)).toBe(false);
+    expect(merged.hasCatenaryAt(350)).toBe(true); // overlapping ranges merge
+    expect(merged.hasCatenaryAt(410)).toBe(true);
+    expect(merged.hasCatenaryAt(700)).toBe(false);
+  });
+});
+
 describe('TrackPath', () => {
   it('has the expected length and clamps queries', () => {
     expect(track.length).toBeGreaterThan(1480);

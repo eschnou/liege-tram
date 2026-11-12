@@ -6,7 +6,7 @@ export const MAX_V = 70 / 3.6;
 export function baseTram(): TramState {
   return {
     trackId: 'T1', s: 0, v: 0, a: 0, jerk: 0, tractionForce: 0, brakeForce: 0, motorLoad: 0, motorSpeed: 0, slip: 0, squeal: 0,
-    lineVoltage: 600, pantograph: 1, sanding: false, trackBrakeApplied: false, emergencyApplied: false, vigilance: 0,
+    lineVoltage: 600, pantograph: 1, powerSource: 'line', battery: 0.8, holdingBrake: false, indicatorLit: false, sanding: false, trackBrakeApplied: false, emergencyApplied: false, vigilance: 0,
     doorsLeft: { phase: 'closed', open: 0 }, doorsRight: { phase: 'closed', open: 0 }, doorsLocked: true,
     modules: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ pos: [0, 0.35, -i * 6.5] as [number, number, number], yaw: 0, pitch: 0, roll: 0 })),
     bogies: [4.7, 16.9, 28.5, 40.7], sway: 0, passengers: 40, odometer: 0,
@@ -20,8 +20,8 @@ export function baseControls(): TramControlState {
 }
 export function baseEnv(): EnvState {
   return {
-    timeOfDay: 12, dayOfYear: 150, sunDir: [0, 1, 0], moonDir: [0, -1, 0], sunElevation: 1, moonPhase: 0.5, weather: 'clear', cloudCover: 0.2,
-    rain: 0, snow: 0, fog: 0, wetness: 0, wind: [1, 0], lightning: 0, streetLights: false, windowsLit: 0, adhesion: 1,
+    timeOfDay: 12, dayOfYear: 150, sunDir: [0, 1, 0], moonDir: [0, -1, 0], sunElevation: 1, moonPhase: 0.5, weather: 'clear', daylight: 1, cloudCover: 0.2,
+    rain: 0, snow: 0, fog: 0, snowCover: 0, wetness: 0, wind: [1, 0], lightning: 0, streetLights: false, windowsLit: 0, adhesion: 1,
   };
 }
 export function baseFrame(): AudioFrame {
@@ -80,6 +80,7 @@ export class DemoSim {
     if (t > 0.3) this.pantoT = Math.min(1, this.pantoT + dt / 3);
     s.pantograph = this.pantoT;
     s.lineVoltage = this.pantoT >= 1 ? 600 : 0;
+    s.powerSource = s.lineVoltage > 0 ? 'line' : 'none'; // scenario: the auxiliaries start with the line contact
     // doors: warning at 3, closing 4..5.8, closed chime
     once('warn', 3, () => ev.push({ type: 'doorChime', kind: 'closeWarning' }));
     once('closing', 4, () => { this.doorPhase = 'closing'; ev.push({ type: 'doorMotion', side: 'left', opening: false }, { type: 'doorMotion', side: 'right', opening: false }); });

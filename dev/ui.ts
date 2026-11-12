@@ -91,13 +91,13 @@ const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
 const tram: TramState = {
   trackId: 'T1', s: 0, v: 0, a: 0, jerk: 0, tractionForce: 0, brakeForce: 0, motorLoad: 0, motorSpeed: 0, slip: 0, squeal: 0,
-  lineVoltage: 0, pantograph: 0, sanding: false, trackBrakeApplied: false, emergencyApplied: false, vigilance: 0,
+  lineVoltage: 0, pantograph: 0, powerSource: 'battery', battery: 0.8, holdingBrake: true, indicatorLit: false, sanding: false, trackBrakeApplied: false, emergencyApplied: false, vigilance: 0,
   doorsLeft: { phase: 'closed', open: 0 }, doorsRight: { phase: 'closed', open: 0 }, doorsLocked: true,
   modules: [], bogies: [], sway: 0, passengers: 80, odometer: 0,
 };
 const env: EnvState = {
-  timeOfDay: 14.5, dayOfYear: 120, sunDir: [0, 1, 0], moonDir: [0, 1, 0], sunElevation: 0.8, moonPhase: 0.5, weather: 'clear', cloudCover: 0.1,
-  rain: 0, snow: 0, fog: 0, wetness: 0, wind: [0, 0], lightning: 0, streetLights: false, windowsLit: 0, adhesion: 1,
+  timeOfDay: 14.5, dayOfYear: 120, sunDir: [0, 1, 0], moonDir: [0, 1, 0], sunElevation: 0.8, moonPhase: 0.5, weather: 'clear', daylight: 1, cloudCover: 0.1,
+  rain: 0, snow: 0, fog: 0, snowCover: 0, wetness: 0, wind: [0, 0], lightning: 0, streetLights: false, windowsLit: 0, adhesion: 1,
 };
 const WEATHERS: WeatherKind[] = ['clear', 'partlyCloudy', 'overcast', 'drizzle', 'rain', 'storm', 'fog', 'snow'];
 
@@ -164,7 +164,11 @@ function step(dt: number, c: TramControlState) {
   // pantograph + voltage
   tram.pantograph = clamp(tram.pantograph + (c.pantographUp ? 1 : -1) * dt * 0.5, 0, 1);
   tram.lineVoltage = tram.pantograph > 0.98 ? 742 + Math.sin(tram.odometer * 0.01) * 6 : 0;
-  const canTract = tram.pantograph > 0.98 && c.reverser !== 0 && tram.doorsLocked && !c.emergency;
+  // toy battery: charges on the line, drains on battery
+  tram.powerSource = tram.lineVoltage > 0 ? 'line' : tram.battery > 0 ? 'battery' : 'none';
+  tram.battery = clamp(tram.battery + dt * (tram.powerSource === 'line' ? 0.004 : tram.powerSource === 'battery' ? -0.002 - 0.0004 * Math.max(0, tram.tractionForce) / 10_000 : 0), 0, 1);
+  tram.indicatorLit = c.indicators !== 0 && Math.floor(performance.now() / 333) % 2 === 0;
+  const canTract = tram.powerSource !== 'none' && c.reverser !== 0 && tram.doorsLocked && !c.emergency;
   tram.emergencyApplied = c.emergency;
   tram.trackBrakeApplied = c.trackBrake;
   tram.sanding = c.sand;
@@ -310,7 +314,7 @@ const ui = {
   auto(b: boolean) { auto = b; },
   hideHud(b: boolean) { hud.setVisible(!b); },
   /** Named, deterministic scenes for screenshots. */
-  scene(name: 'day' | 'night' | 'overspeed' | 'approach' | 'doors') {
+  scene(name: 'day' | 'night' | 'overspeed' | 'approach' | 'doors' | 'battery' | 'empty') {
     auto = false;
     hud.showHelp(false);
     openMenu(null);
@@ -334,6 +338,14 @@ const ui = {
           tram: { ...base.tram, vigilance: 1, sanding: true, trackBrakeApplied: true, slip: 0.4, doorsLocked: false, doorsLeft: { phase: 'warning', open: 0.3 } },
           env: { weather: 'rain' },
         };
+        break;
+      case 'battery':
+        ui.backdrop('day');
+        ov = { ...base, kmh: 26, limit: 30, master: 0.3, distance: 480, clock: '14:38', controls: { ...base.controls, pantographUp: false }, tram: { ...base.tram, pantograph: 0, lineVoltage: 0, powerSource: 'battery', battery: 0.18 } };
+        break;
+      case 'empty':
+        ui.backdrop('day');
+        ov = { ...base, kmh: 0, limit: 30, master: 0.5, distance: 480, clock: '14:41', controls: { ...base.controls, pantographUp: false }, tram: { ...base.tram, pantograph: 0, lineVoltage: 0, powerSource: 'none', battery: 0, tractionForce: 0, motorLoad: 0 } };
         break;
       case 'approach':
         ui.backdrop('day');

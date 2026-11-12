@@ -41,7 +41,7 @@ export class Tram {
   readonly tuning: TramTuning;
   readonly state: TramState;
   /** Fittings the renderer may want that are not part of the shared state. */
-  readonly aux = { indicatorLit: false, wiperPhase: 0, holdingBrake: true, swayVelocity: 0 };
+  readonly aux = { wiperPhase: 0, swayVelocity: 0 };
 
   private readonly art: Articulation;
   private readonly doorL: DoorSide;
@@ -71,6 +71,9 @@ export class Tram {
   private vigTimer = 0;
   private vLine = 0;
   private pantoCmd = false;
+  private offWire = false;
+  private wireHere = true;
+  private initialBattery = 0.8;
   private prevBell = false;
   private prevHorn = false;
   private prevSand = false;
@@ -100,6 +103,7 @@ export class Tram {
     this.motoredFraction = spec.motored.filter(Boolean).length / Math.max(1, this.nBogies);
     this.minS = Math.max(0, ...spec.bogieOffsets);
     this.prevBogieS = new Float64Array(this.nBogies);
+    this.initialBattery = clamp(opts.battery ?? 0.8, 0, 1);
     this.setPassengers(opts.passengers ?? 90);
     this.reset(Math.min(track.length, this.minS));
   }
@@ -110,6 +114,29 @@ export class Tram {
     this.state.passengers = this.passengers;
     this.mass = this.spec.emptyMass + this.passengers * this.tuning.passengerMass;
     this.effMass = this.mass * this.tuning.rotatingMassFactor;
+  }
+
+  /** Arc-length of the pantograph (it sits on the first passenger module, `tuning.pantographOffset` behind the nose). */
+  get pantographS(): number {
+    return this.state.s - this.tuning.pantographOffset;
+  }
+
+  /** True when there is overhead wire above the pantograph right now. */
+  get wireAtPantograph(): boolean {
+    return this.wireHere;
+  }
+
+  /**
+   * True while the pantograph is raised to its stop with no wire above it (raised on a catenary-free section, or run
+   * off the end of the wire): no line power, the arm over-extends. The line service turns this into a penalty.
+   */
+  get pantographOffWire(): boolean {
+    return this.offWire;
+  }
+
+  /** Set the traction battery state of charge (0..1); the power source follows on the next step (sandboxes / tests). */
+  setBattery(soc: number): void {
+    this.state.battery = clamp(soc, 0, 1);
   }
 
   /** Total mass in kg including passengers. */
@@ -132,7 +159,12 @@ export class Tram {
     st.squeal = 0;
     st.pantograph = powered ? 1 : 0;
     this.vLine = this.tuning.lineVoltageNominal;
-    st.lineVoltage = powered ? this.vLine : 0;
+    st.battery = this.initialBattery;
+    this.wireHere = this.track.hasCatenaryAt(st.s - this.tuning.pantographOffset);
+    const contact0 = powered && this.wireHere;
+    this.offWire = powered && !this.wireHere;
+    st.lineVoltage = contact0 ? this.vLine : 0;
+    st.powerSource = contact0 ? 'line' : st.battery > 0 ? 'battery' : 'none';
     st.sanding = false;
     st.trackBrakeApplied = false;
     st.emergencyApplied = false;
@@ -163,9 +195,9 @@ export class Tram {
     this.jerkFilt = 0;
     this.bufferHit = false;
     this.prevAcc = 0;
-    this.aux.indicatorLit = false;
+    st.indicatorLit = false;
+    st.holdingBrake = true;
     this.aux.wiperPhase = 0;
-    this.aux.holdingBrake = true;
     this.aux.swayVelocity = 0;
     this.art.update(st.s, st);
     for (let i = 0; i < this.nBogies; i++) this.prevBogieS[i] = st.bogies[i];
@@ -175,7 +207,7 @@ export class Tram {
   setSpeed(v: number): void {
     this.state.v = v;
     this.holding = false;
-    this.aux.holdingBrake = false;
+    this.state.holdingBrake = false;
   }
 
   step(dt: number, c: TramControlState, env: TramEnv): void {
@@ -258,8 +290,21 @@ export class Tram {
       0,
       1,
     );
-    const contact = st.pantograph >= 0.98;
+    // Contact needs the arm fully up AND wire above it. A raised arm without wire over-extends to its stop.
+    const wire = this.track.hasCatenaryAt(st.s - tun.pantographOffset);
+    this.wireHere = wire;
+    const raised = st.pantograph >= 0.98;
+    const contact = raised && wire;
+    this.offWire = raised && !wire && this.pantoCmd;
     const lineOK = contact && this.vLine > 500;
+    const source: TramState['powerSource'] = lineOK ? 'line' : st.battery > 0 ? 'battery' : 'none';
+    if (source !== st.powerSource) {
+      st.powerSource = source;
+      bus.emit({ type: 'powerSource', source });
+    }
+    const onLine = source === 'line';
+    const onBattery = source === 'battery';
+    const powerRated = onBattery ? spec.batteryPower : spec.maxPower;
 
     // ── reverser: direction can only change at standstill; neutral is always accepted ───────
     if (c.reverser === 0) this.reverserActive = 0;
@@ -303,10 +348,14 @@ export class Tram {
 
     // ── interlocks ───────────────────────────────────────────────────────────────────────────
     const tractionOK =
-      lineOK && st.doorsLocked && dir !== 0 && !st.emergencyApplied && !penalty && !st.trackBrakeApplied && !this.lockout;
+      source !== 'none' && st.doorsLocked && dir !== 0 && !st.emergencyApplied && !penalty && !st.trackBrakeApplied && !this.lockout;
 
     // ── effort command (single signed variable, jerk limited) ───────────────────────────────
-    const Pavail = spec.maxPower * smoothstep(500, 650, this.vLine);
+    const Pavail = onLine
+      ? spec.maxPower * smoothstep(500, 650, this.vLine)
+      : onBattery
+        ? spec.batteryPower * smoothstep(0, tun.batteryDerateSoc, st.battery)
+        : 0;
     let Fcap = Math.min(spec.maxTractiveEffort, spec.maxAccel * meff, Pavail / Math.max(av0, 0.5));
     Fcap *= clamp((spec.maxSpeed - av0) / (0.05 * spec.maxSpeed), 0, 1);
 
@@ -358,9 +407,10 @@ export class Tram {
     } else {
       const demand = -this.eff;
       const edFade = smoothstep(tun.edFadeV0, tun.edFadeV1, av0);
-      const edCap = Math.min(spec.maxTractiveEffort, (tun.edPowerFactor * spec.maxPower) / Math.max(av0, 0.5));
+      const edCap = Math.min(spec.maxTractiveEffort, (tun.edPowerFactor * powerRated) / Math.max(av0, 0.5));
       edCapRated = Math.max(edCap, 1);
-      const edWant = lineOK ? Math.min(demand, edCap * edFade, 0.95 * Ltrac) : 0;
+      const regenOK = onLine || (onBattery && st.battery < 0.999);
+      const edWant = regenOK ? Math.min(demand, edCap * edFade, 0.95 * Ltrac) : 0;
       const fricTarget = demand - edWant;
       const tau = fricTarget > this.fric ? tun.frictionTauUp : tun.frictionTauDown;
       this.fric += (fricTarget - this.fric) * (1 - Math.exp(-h / tau));
@@ -426,26 +476,37 @@ export class Tram {
     this.prevAcc = a;
     st.jerk = this.jerkFilt;
     st.odometer += Math.abs(ds);
-    this.aux.holdingBrake = this.holding;
+    st.holdingBrake = this.holding;
 
     // ── reported forces and motor ────────────────────────────────────────────────────────────
     const av = Math.abs(v1);
     st.tractionForce = Ftrac > 0 ? Ftrac : Fed > 0 ? -Fed : 0;
     st.brakeForce = Ffric + Ftb;
-    const tracCapRated = Math.max(1, Math.min(spec.maxTractiveEffort, spec.maxPower / Math.max(av, 0.5)));
+    const tracCapRated = Math.max(1, Math.min(spec.maxTractiveEffort, powerRated / Math.max(av, 0.5)));
     st.motorLoad = Ftrac > 0 ? clamp(Ftrac / tracCapRated, 0, 1) : clamp(-Fed / edCapRated, -1, 0) || 0;
     st.slip = this.slipLevel;
     st.motorSpeed = clamp((av / spec.maxSpeed) * (1 + 0.15 * this.slipLevel), 0, 1);
 
     // ── line voltage (sags under load, rises when regenerating) ──────────────────────────────
+    // Electrical power on the DC bus (W, negative = regenerating), supplied by the line or the battery.
+    const eta = tun.drivelineEfficiency;
+    const Pbus = Ftrac > 0 ? (Ftrac * av) / eta : -Fed * av * eta;
     let Pel = 0;
-    if (contact) {
-      Pel = tun.auxPower + (Ftrac * av) / tun.drivelineEfficiency - Fed * av * tun.drivelineEfficiency;
+    if (onLine) {
+      // The battery tops up from the line (taper above batteryTaperSoc); regeneration goes back into the line.
+      const taper = clamp((1 - st.battery) / (1 - tun.batteryTaperSoc), 0, 1);
+      const Pchg = tun.batteryChargePower * taper;
+      st.battery = Math.min(1, st.battery + (Pchg * tun.batteryEfficiency * h) / spec.batteryCapacity);
+      Pel = tun.auxPower + Pbus + Pchg;
+    } else if (onBattery) {
+      // Auxiliaries and traction draw from the battery; regenerative braking charges it (with round-trip losses).
+      const drain = tun.auxPower + (Pbus > 0 ? Pbus : Pbus * tun.batteryEfficiency);
+      st.battery = clamp(st.battery - (drain * h) / spec.batteryCapacity, 0, 1);
     }
     const I = Pel / Math.max(this.vLine, 300);
     const vTarget = clamp(tun.lineVoltageNominal - tun.lineResistance * I, 450, 830);
     this.vLine += (vTarget - this.vLine) * (1 - Math.exp(-h / 0.15));
-    st.lineVoltage = contact ? this.vLine : 0;
+    st.lineVoltage = onLine ? this.vLine : 0;
 
     // ── geometry, joint & turnout events, squeal ─────────────────────────────────────────────
     this.art.update(st.s, st);
@@ -466,20 +527,20 @@ export class Tram {
 
     // ── indicators and wipers ────────────────────────────────────────────────────────────────
     if (c.indicators !== 0) {
-      if (!this.aux.indicatorLit && this.indicatorTimer <= 0) {
-        this.aux.indicatorLit = true;
+      if (!st.indicatorLit && this.indicatorTimer <= 0) {
+        st.indicatorLit = true;
         this.indicatorTimer = tun.indicatorHalfPeriod;
         bus.emit({ type: 'indicatorTick', on: true });
       } else {
         this.indicatorTimer -= h;
         if (this.indicatorTimer <= 0) {
-          this.aux.indicatorLit = !this.aux.indicatorLit;
+          st.indicatorLit = !st.indicatorLit;
           this.indicatorTimer += tun.indicatorHalfPeriod;
-          bus.emit({ type: 'indicatorTick', on: this.aux.indicatorLit });
+          bus.emit({ type: 'indicatorTick', on: st.indicatorLit });
         }
       }
-    } else if (this.aux.indicatorLit) {
-      this.aux.indicatorLit = false;
+    } else if (st.indicatorLit) {
+      st.indicatorLit = false;
       this.indicatorTimer = 0;
       bus.emit({ type: 'indicatorTick', on: false });
     } else this.indicatorTimer = 0;

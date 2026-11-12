@@ -64,7 +64,11 @@ export interface StationData {
     polygon: Vec2[];
     /** Platform top height above rail, metres (~0.3). */
     height: number;
+    /** Platform length along the track, metres. */
+    length?: number;
   }[];
+  /** 1 = ordinary stop .. 3 = major hub (passenger volumes, dwell). */
+  importance?: number;
 }
 
 export interface BuildingData {

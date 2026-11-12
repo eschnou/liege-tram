@@ -310,7 +310,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
   let wheelAngle = 0;
   const readout: CabReadout = {
     speedKmh: 0, traction: 0, setpoint: 0, lineVoltage: 0, pantograph: 0, reverser: 0, doorsL: 'closed', doorsR: 'closed', doorsLocked: true,
-    vigilance: 0, emergency: false, sanding: false, trackBrake: false, headlights: 0, wiper: 0, indicators: 0, blink: false, odometer: 0, passengers: 0, clock: '12:00', battery: false,
+    vigilance: 0, emergency: false, sanding: false, trackBrake: false, headlights: 0, wiper: 0, indicators: 0, blink: false, odometer: 0, passengers: 0, clock: '12:00', powerSource: 'line', battery: 1,
   };
 
   const setLamp = (id: number, c: Color, k: number) => {
@@ -341,7 +341,8 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     panto.set(state.pantograph);
 
     // ── lights ──
-    const night = env.sunElevation < 0.05 ? 1 : 0;
+    // natural light level from the environment (smooth through twilight, dimmed by heavy overcast): dark inside < 0.35
+    const night = env.daylight < 0.35 ? 1 : 0;
     const dirn = controls.reverser !== 0 ? controls.reverser : state.v < -0.05 ? -1 : 1;
     const lead = dirn >= 0 ? 0 : 1, trail = 1 - lead;
     const braking = state.brakeForce > 2000 || controls.master < -0.05 || state.emergencyApplied;
@@ -356,8 +357,9 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     setLamp(LAMP.strip(trail), C_RED, braking ? 3.2 : 1.1);
     blinkPhase = (blinkPhase + dt * 1.5) % 1;
     const blink = blinkPhase < 0.5;
-    const indL = blink && (controls.indicators === -1 || controls.indicators === 2);
-    const indR = blink && (controls.indicators === 1 || controls.indicators === 2);
+    // indicators follow the vehicle's own flash cycle (the same one the relay click is tied to)
+    const indL = state.indicatorLit && (controls.indicators === -1 || controls.indicators === 2);
+    const indR = state.indicatorLit && (controls.indicators === 1 || controls.indicators === 2);
     for (let e = 0; e < 2; e++) {
       setLamp(LAMP.ind(e, 0), C_AMBER, indL ? 8 : 0);
       setLamp(LAMP.ind(e, 1), C_AMBER, indR ? 8 : 0);
@@ -392,7 +394,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     pl(PANEL.wiper, controls.wiper > 0);
     pl(PANEL.indL, indL);
     pl(PANEL.indR, indR);
-    pl(PANEL.hazard, controls.indicators === 2 && blink, C_PANEL_R);
+    pl(PANEL.hazard, controls.indicators === 2 && state.indicatorLit, C_PANEL_R);
     pl(PANEL.saloon, controls.saloonLights);
     pl(PANEL.cab, controls.cabLight);
     pl(PANEL.trackBrake, state.trackBrakeApplied, C_PANEL_Y);
@@ -400,10 +402,10 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     pl(PANEL.emergency, state.emergencyApplied, C_PANEL_R);
     pl(PANEL.fault, state.vigilance > 1 || state.slip > 0.5, C_PANEL_R);
     pl(PANEL.doorsOk, state.doorsLocked);
-    pl(PANEL.line, state.lineVoltage > 400);
+    pl(PANEL.line, state.powerSource === 'line');
     pl(PANEL.vigilance, state.vigilance > 0 && blink, C_PANEL_R);
-    pl(PANEL.battery, state.lineVoltage < 400, C_PANEL_Y);
-    pl(PANEL.parkBrake, Math.abs(state.v) < 0.01 && state.brakeForce > 0, C_PANEL_Y);
+    pl(PANEL.battery, state.powerSource !== 'line', state.powerSource === 'none' ? C_PANEL_R : C_PANEL_Y);
+    pl(PANEL.parkBrake, state.holdingBrake, C_PANEL_Y);
     pl(PANEL.stopReq, false, C_PANEL_Y);
     pl(PANEL.reverser, controls.reverser !== 0);
 
@@ -449,10 +451,11 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
         readout.headlights = controls.headlights;
         readout.wiper = controls.wiper;
         readout.indicators = controls.indicators;
-        readout.blink = blink;
+        readout.blink = state.indicatorLit;
         readout.odometer = state.odometer;
         readout.passengers = state.passengers;
-        readout.battery = state.lineVoltage < 400;
+        readout.powerSource = state.powerSource;
+        readout.battery = state.battery;
         const h = Math.floor(env.timeOfDay), mi = Math.floor((env.timeOfDay - h) * 60);
         readout.clock = (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
         screens.draw(readout);

@@ -31,6 +31,17 @@ export function cloudAttenuation(cloudCover: number, rain: number, fog: number, 
   return Math.max(0.01, k);
 }
 
+/**
+ * 0..1 natural light level (0 = full night, 1 = bright day) from the same sun/sky model: clear-sky illuminance
+ * through twilight (0 at the end of civil twilight, ~0.5 at sunrise/sunset, ~1 by 12 degrees of sun) times a mild
+ * power of the cloud/rain/fog/snow attenuation (thick overcast at noon reads ~0.8, a dark storm ~0.7).
+ * Moon and city glow are deliberately left out.
+ */
+export function daylightLevel(sunElevation: number, cloudCover: number, rain: number, fog: number, snow = 0): number {
+  const t = Math.min(1, Math.max(0, (clearSkyLogLux(sunElevation) - 0.7) / (4.3 - 0.7)));
+  return t * t * (3 - 2 * t) * Math.pow(cloudAttenuation(cloudCover, rain, fog, snow), 0.15);
+}
+
 export interface NaturalLightInput {
   sunElevation: number;
   moonElevation: number;

@@ -67,6 +67,11 @@ describe('autopilot ride over the whole line', () => {
         expect(ev.filter((e) => e.type === t)).toHaveLength(0);
       }
       expect(sim.line.score.total).toBeGreaterThan(30);
+      // catenary-free start and end on battery, wire in between: arm up only under wire, nothing penalised
+      const src = ev.filter((e): e is Extract<SimEvent, { type: 'powerSource' }> => e.type === 'powerSource').map((e) => e.source);
+      expect(src).toEqual(['line', 'battery']);
+      expect(ev.filter((e) => e.type === 'score' && e.reason.includes('Pantographe'))).toHaveLength(0);
+      expect(sim.player.state.battery).toBeGreaterThan(0.5);
       expect(sim.player.state.passengers).toBe(0);
       if (rain > 0) expect(ev.some((e) => e.type === 'wiper')).toBe(true);
     });

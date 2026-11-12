@@ -34,7 +34,7 @@ export function resetSourceFrame(f: SourceFrame): void {
 }
 
 export function defaultAssists(): Assists {
-  return { autoDeadman: false, autoStart: true, simplifiedDoors: false };
+  return { autoDeadman: false, autoStart: true, autoPantograph: true, simplifiedDoors: false };
 }
 
 export function coldControls(c: TramControlState): TramControlState {
@@ -59,6 +59,8 @@ export interface Mixer {
   readonly state: TramControlState;
   readonly lever: LeverState;
   readonly assists: Assists;
+  /** Overhead wire at/ahead of the pantograph, for the `autoPantograph` assist (undefined = unknown). */
+  setCatenary(hasCatenary: boolean | undefined): void;
   /** Prepare a frame for a source: clears it and publishes the current lever. */
   prepare(f: SourceFrame): void;
   /** Combine the (already filled) frames and advance. Drains each frame's `commands`. */
@@ -72,6 +74,7 @@ export function createMixer(assists: Assists = defaultAssists(), params: LeverPa
   const state = coldControls({} as TramControlState);
   const lever = createLever();
   let prevDoorClose = false;
+  let catenary: boolean | undefined;
 
   const hasRelease = (side: 'left' | 'right') => state.doorRelease === side || state.doorRelease === 'both';
   const setRelease = (l: boolean, r: boolean) => {
@@ -143,7 +146,8 @@ export function createMixer(assists: Assists = defaultAssists(), params: LeverPa
 
   function applyAssists(): void {
     if (assists.autoStart) {
-      state.pantographUp = true;
+      // up, unless the auto-pantograph knows there is no wire here
+      state.pantographUp = assists.autoPantograph && catenary !== undefined ? catenary : true;
       if (state.reverser === 0) state.reverser = 1;
     }
   }
@@ -178,6 +182,7 @@ export function createMixer(assists: Assists = defaultAssists(), params: LeverPa
     if (close && !prevDoorClose) state.doorRelease = 'none';
     prevDoorClose = close;
 
+    if (assists.autoPantograph && catenary !== undefined) state.pantographUp = catenary;
     state.master = Math.abs(lever.pos) < 1e-4 ? 0 : lever.pos;
     state.deadman = deadman || assists.autoDeadman;
     state.bell = bell;
@@ -198,6 +203,9 @@ export function createMixer(assists: Assists = defaultAssists(), params: LeverPa
     update,
     apply,
     applyAssists,
+    setCatenary(has) {
+      catenary = has;
+    },
     reset() {
       coldControls(state);
       lever.pos = 0;

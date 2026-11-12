@@ -165,7 +165,8 @@ export function createPantograph(rig: Rig, bufs: Buffers): AudioModule {
   const arcA = new Sm(arcG.gain, ctx, 0, 1e-4);
   return {
     update(f, d) {
-      arcA.set(f.tram.pantograph * smoothstep(1, 10, d.speed) * 0.03 * (1 + f.env.wetness), 0.2);
+      // sliding contact exists only with the arm in contact with the wire (not lowered, not over-extended off the wire)
+      arcA.set(d.onLine ? f.tram.pantograph * smoothstep(1, 10, d.speed) * 0.03 * (1 + f.env.wetness) : 0, 0.2);
     },
     onEvent(e: SimEvent, d) {
       if (e.type === 'pantograph') kit.shot(e.up ? bufs.pantoRise() : bufs.pantoFall(), out, d.now, 0.45);

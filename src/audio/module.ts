@@ -9,8 +9,10 @@ export interface Derived {
   dt: number;
   /** |v| m/s */
   speed: number;
-  /** Pantograph up and line voltage present: auxiliaries and traction available. */
+  /** Traction and auxiliaries have power (overhead line or battery; false only with an empty battery). */
   powered: boolean;
+  /** Pantograph in contact with the wire: line choke, arcing and line-fed hum only exist here. */
+  onLine: boolean;
   /** Smoothed in-cab factor 0..1. */
   cab: number;
   /** Frame the update belongs to. */

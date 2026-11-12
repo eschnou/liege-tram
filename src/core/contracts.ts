@@ -35,6 +35,8 @@ export interface ITrackPath {
   /** Line speed limit in m/s at s. */
   speedLimitAt(s: number): number;
   surfaceAt(s: number): TrackSurface;
+  /** False on catenary-free sections (run on battery, pantograph lowered). */
+  hasCatenaryAt(s: number): boolean;
 }
 
 // ───────────────────────── Tram: driver inputs ─────────────────────────
@@ -112,6 +114,14 @@ export interface TramState {
   lineVoltage: number;
   /** 0 lowered .. 1 fully raised in contact. */
   pantograph: number;
+  /** Where traction/auxiliary power currently comes from. */
+  powerSource: 'line' | 'battery' | 'none';
+  /** On-board traction battery state of charge, 0..1. */
+  battery: number;
+  /** Holding (parking) brake applied at standstill. */
+  holdingBrake: boolean;
+  /** Indicator lamps currently in the lit half of their flash cycle. */
+  indicatorLit: boolean;
   sanding: boolean;
   trackBrakeApplied: boolean;
   emergencyApplied: boolean;
@@ -156,6 +166,13 @@ export interface TramSpec {
   maxAccel: number;
   jerkLimit: number;
   doorsPerSide: number;
+  seats: number;
+  /** Nominal overhead line voltage, V DC. */
+  lineVoltage: number;
+  /** Usable traction battery energy, joules. */
+  batteryCapacity: number;
+  /** Traction power available on battery, W. */
+  batteryPower: number;
 }
 
 // ───────────────────────── Environment ─────────────────────────
@@ -163,7 +180,7 @@ export interface TramSpec {
 export type WeatherKind = 'clear' | 'partlyCloudy' | 'overcast' | 'drizzle' | 'rain' | 'storm' | 'fog' | 'snow';
 
 export interface EnvState {
-  /** Local solar-ish clock time, hours [0, 24). */
+  /** Local civil (wall-clock, CET/CEST) time, hours [0, 24). */
   timeOfDay: number;
   /** 1..365. */
   dayOfYear: number;
@@ -175,11 +192,15 @@ export interface EnvState {
   /** 0 new .. 1 full. */
   moonPhase: number;
   weather: WeatherKind;
+  /** 0..1 natural light level: 0 = full night, 1 = bright day (smooth through twilight, reduced by heavy overcast). */
+  daylight: number;
   /** All 0..1. */
   cloudCover: number;
   rain: number;
   snow: number;
   fog: number;
+  /** 0..1 snow lying on the ground. */
+  snowCover: number;
   /** Ground wetness, lags behind rain and dries slowly. */
   wetness: number;
   /** Horizontal wind, m/s. */
@@ -219,7 +240,8 @@ export type SimEvent =
   | { type: 'overspeed'; limit: number; speed: number }
   | { type: 'signalPassedAtDanger'; signalId: string }
   | { type: 'collision'; with: 'car' | 'pedestrian' | 'tram' | 'buffer'; speed: number }
-  | { type: 'thunder'; distance: number }
+  | { type: 'thunder'; distance: number; /** Compass-style heading of the strike in the world frame, radians (yaw convention). */ bearing?: number }
+  | { type: 'powerSource'; source: 'line' | 'battery' | 'none' }
   | { type: 'score'; reason: string; delta: number };
 
 export interface IEventBus {

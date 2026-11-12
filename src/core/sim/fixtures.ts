@@ -28,6 +28,7 @@ function reversed(src: TrackData, id: string, shiftX: number): { data: TrackData
       speedLimits: flip(src.speedLimits),
       points_s: src.points_s.map((s) => L - s).reverse(),
       streetRunning: flip(src.streetRunning),
+      catenary: src.catenary === undefined ? undefined : flip(src.catenary),
     },
   };
 }

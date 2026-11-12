@@ -87,6 +87,7 @@ export const SCENARIOS: Record<string, () => Scenario> = {
     frame: frameWith((f, t) => {
       f.tram.pantograph = Math.min(1, Math.max(0, (t - 0.5) / 3));
       f.tram.lineVoltage = f.tram.pantograph >= 1 ? 600 : 0;
+      f.tram.powerSource = f.tram.lineVoltage > 0 ? 'line' : 'none'; // scenario: the auxiliaries start with the line contact
     }),
   }),
   /** Acceleration 0 -> 70 km/h at full load: whine pitch must sweep up (stepped carrier). */
@@ -145,10 +146,20 @@ export const SCENARIOS: Record<string, () => Scenario> = {
       placeTram(f, 0);
     }),
   }),
+  /** Battery section: pantograph down, traction and auxiliaries on battery (no line choke, no arcing). */
+  battery: () => ({
+    name: 'battery', duration: 12, solo: ['traction', 'pantograph'],
+    frame: frameWith((f, t) => {
+      setSpeed(f.tram, Math.min(8, t * 1.2), t < 7 ? 0.6 : 0);
+      f.tram.pantograph = 0;
+      f.tram.lineVoltage = 0;
+      f.tram.powerSource = 'battery';
+    }),
+  }),
   thunder: () => ({
     name: 'thunder', duration: 14, solo: ['thunder'],
     frame: frameWith((f, t) => (f.listener.inCab = t < 7)),
-    events: [{ t: 0.5, e: { type: 'thunder', distance: 400 } }, { t: 7.5, e: { type: 'thunder', distance: 400 } }],
+    events: [{ t: 0.5, e: { type: 'thunder', distance: 400, bearing: -Math.PI / 2 } }, { t: 7.5, e: { type: 'thunder', distance: 400, bearing: Math.PI / 2 } }],
   }),
   bell: () => ({
     name: 'bell', duration: 5, solo: ['bell'],

@@ -423,7 +423,10 @@ export interface CabReadout {
   odometer: number;
   passengers: number;
   clock: string;
-  battery: boolean;
+  /** Where traction power comes from (`TramState.powerSource`). */
+  powerSource: 'line' | 'battery' | 'none';
+  /** Traction battery state of charge, 0..1. */
+  battery: number;
 }
 
 export class CabScreens {
@@ -550,10 +553,10 @@ export class CabScreens {
       g.font = `${17 * u}px Arial, sans-serif`;
       const rx = x0 + 400 * u;
       const lines: [string, string, string][] = [
-        ['Ligne', r.pantograph > 0.95 ? `${Math.round(r.lineVoltage)} V` : '—', r.lineVoltage > 500 ? '#38d26b' : '#ff9a2e'],
+        ['Ligne', r.lineVoltage > 0 ? `${Math.round(r.lineVoltage)} V` : '—', r.lineVoltage > 500 ? '#38d26b' : '#ff9a2e'],
         ['Panto', r.pantograph > 0.95 ? 'HAUT' : r.pantograph > 0.05 ? '…' : 'BAS', '#cfe3ff'],
-        ['Mode', r.battery ? 'BATT.' : 'LIGNE', r.battery ? '#ffd23a' : '#cfe3ff'],
-        ['Effort', `${Math.round(tf * 100)} %`, '#cfe3ff'],
+        ['Mode', r.powerSource === 'line' ? 'LIGNE' : r.powerSource === 'battery' ? 'BATTERIE' : 'AUCUN', r.powerSource === 'line' ? '#38d26b' : r.powerSource === 'battery' ? '#ffd23a' : '#ff3b30'],
+        ['Batterie', `${Math.round(r.battery * 100)} %`, r.battery < 0.2 ? '#ff3b30' : r.battery < 0.4 ? '#ffd23a' : '#cfe3ff'],
       ];
       for (let i = 0; i < lines.length; i++) {
         g.fillStyle = '#7f93b3';
@@ -562,6 +565,17 @@ export class CabScreens {
         g.font = `bold ${21 * u}px Arial, sans-serif`;
         g.fillText(lines[i][1], rx, y0 + (94 + i * 62) * u);
         g.font = `${17 * u}px Arial, sans-serif`;
+      }
+      // battery charge bar under the readout (battery row is the 4th)
+      {
+        const bw2 = 118 * u, bh2 = 9 * u, bx2 = rx, by2 = y0 + (94 + 3 * 62 + 17) * u;
+        g.fillStyle = '#16233a';
+        g.fillRect(bx2, by2, bw2, bh2);
+        const soc = Math.max(0, Math.min(1, r.battery));
+        g.fillStyle = soc < 0.2 ? '#ff3b30' : soc < 0.4 ? '#ffd23a' : '#38d26b';
+        g.fillRect(bx2, by2, bw2 * soc, bh2);
+        g.fillStyle = r.powerSource === 'battery' ? '#ffd23a' : '#5d6f8c';
+        g.fillRect(bx2 + bw2 * 0.2 - u, by2 - 2 * u, 2 * u, bh2 + 4 * u);
       }
       // status strip
       const flags: [string, boolean, string][] = [

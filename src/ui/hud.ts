@@ -119,7 +119,9 @@ const TEMPLATE = `
         <div class="lt-warn blink" data-w="vig1">${ICON.eye}<span>VEILLE — maintenez la commande</span></div>
         <div class="lt-warn red solid blink" data-w="vig2">${ICON.eye}<span>FREINAGE DE VEILLE</span></div>
         <div class="lt-warn" data-w="doorsInterlock">${ICON.alert}<span>Traction coupée — portes non verrouillées</span></div>
-        <div class="lt-warn" data-w="noLine">${ICON.pantograph}<span data-ref="noLineTxt">Pantographe baissé</span></div>
+        <div class="lt-warn red" data-w="noPower">${ICON.battery}<span data-ref="noPowerTxt">Batterie vide — plus de traction</span></div>
+        <div class="lt-warn" data-w="noLine">${ICON.pantograph}<span data-ref="noLineTxt">Pantographe levé hors caténaire</span></div>
+        <div class="lt-warn" data-w="battLow">${ICON.battery}<span data-ref="battLowTxt">Batterie faible</span></div>
         <div class="lt-warn" data-w="neutral">${ICON.alert}<span>Inverseur au neutre</span></div>
         <div class="lt-warn" data-w="slip">${ICON.alert}<span>Patinage</span></div>
         <div class="lt-warn" data-w="track">${ICON.magnet}<span>Frein magnétique</span></div>
@@ -146,7 +148,9 @@ const TEMPLATE = `
         <div class="lt-door" data-ref="doorL" data-state="closed"><svg viewBox="0 0 28 22"><rect class="leaf-l" x="3" y="2" width="11" height="18" rx="1.5"/><rect class="leaf-r" x="14" y="2" width="11" height="18" rx="1.5"/></svg><div class="dtxt"><span class="dside">Gauche</span><span class="dstate" data-ref="doorLTxt">Fermées</span></div></div>
         <div class="lt-door" data-ref="doorR" data-state="closed"><svg viewBox="0 0 28 22"><rect class="leaf-l" x="3" y="2" width="11" height="18" rx="1.5"/><rect class="leaf-r" x="14" y="2" width="11" height="18" rx="1.5"/></svg><div class="dtxt"><span class="dside">Droite</span><span class="dstate" data-ref="doorRTxt">Fermées</span></div></div>
       </div>
-      <div class="st-line"><span class="lbl">${ICON.pantograph}Caténaire</span><span class="st-val off" data-ref="panto">Baissé</span></div>
+      <div class="st-line"><span class="lbl">${ICON.pantograph}Pantographe</span><span class="st-val off" data-ref="panto">Baissé</span></div>
+      <div class="st-line"><span class="lbl">${ICON.battery}Alimentation</span><span class="st-val ok" data-ref="psrc">Ligne</span></div>
+      <div class="st-batt" data-ref="batt" data-level="ok" style="--soc: 1"><span class="bar"><i></i></span><b data-ref="battTxt">100 %</b></div>
       <div class="st-line"><span class="lbl">Sens de marche</span><span class="seg3" data-ref="rev" data-pos="neutral"><span>AR</span><span>N</span><span>AV</span></span></div>
       <div class="st-line"><span class="lbl">Clignotants</span><span class="st-sig" data-ref="sig" data-ind="off"><span class="ind-l">${ICON.arrowL}</span><span class="ind-h">${ICON.alert}</span><span class="ind-r">${ICON.arrowR}</span></span></div>
       <div class="st-hr"></div>
@@ -232,6 +236,14 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
   const limNone = bindClass(limitEl, 'none');
   const setOverTxt = bindText(r('overTxt'));
   const setNoLineTxt = bindText(r('noLineTxt'));
+  const setBattLowTxt = bindText(r('battLowTxt'));
+  const psrcEl = r('psrc');
+  const setPsrc = bindText(psrcEl);
+  let lastPsrcCls = '';
+  const battEl = r('batt');
+  const setSoc = bindVar(battEl, '--soc', 0.005);
+  const battLevel = bindData(battEl, 'level');
+  const setBattTxt = bindText(r('battTxt'));
 
   const warn: Record<string, (on: boolean) => void> = {};
   for (const w of el.querySelectorAll<HTMLElement>('[data-w]')) warn[w.dataset.w!] = bindClass(w, 'on');
@@ -380,9 +392,11 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
     if (over) setOverTxt(`SURVITESSE +${fmt0(kmh - lim)} km/h`);
     const wantsTraction = c.master > 0.05;
     warn.doorsInterlock(!t.doorsLocked && wantsTraction);
-    const noLine = t.pantograph < 0.98 || t.lineVoltage < 100;
-    warn.noLine(noLine && (wantsTraction || kmh < 0.5 && !c.pantographUp));
-    if (noLine) setNoLineTxt(c.pantographUp ? 'Pantographe en cours de levée' : 'Pantographe baissé — pas de tension');
+    // power: battery empty = no traction; raised arm without wire; low charge on battery
+    warn.noPower(t.powerSource === 'none' && (wantsTraction || kmh < 0.5));
+    warn.noLine(t.pantograph >= 0.98 && t.lineVoltage < 100 && c.pantographUp && t.powerSource !== 'line');
+    warn.battLow(t.powerSource === 'battery' && t.battery < 0.2);
+    if (t.powerSource === 'battery' && t.battery < 0.2) setBattLowTxt(`Batterie faible · ${fmt0(t.battery * 100)} %`);
     warn.neutral(c.reverser === 0 && wantsTraction);
     warn.slip(t.slip > 0.2);
     warn.track(t.trackBrakeApplied);
@@ -405,7 +419,7 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
       pt = c.pantographUp ? 'Levée…' : 'Baissée…';
       pc = 'warn';
     } else if (t.lineVoltage < 100) {
-      pt = 'Levé · pas de tension';
+      pt = 'Levé · hors caténaire';
       pc = 'warn';
     } else {
       pt = `Levé · ${fmt0(t.lineVoltage)} V`;
@@ -416,6 +430,18 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
       lastPantoCls = pc;
       pantoEl.className = `st-val ${pc}`;
     }
+
+    // power source and traction battery
+    const src = t.powerSource;
+    setPsrc(src === 'line' ? `Ligne · ${fmt0(t.lineVoltage)} V` : src === 'battery' ? 'Batterie' : 'Aucune');
+    const sc = src === 'line' ? 'ok' : src === 'battery' ? 'warn' : 'bad';
+    if (sc !== lastPsrcCls) {
+      lastPsrcCls = sc;
+      psrcEl.className = `st-val ${sc}`;
+    }
+    setSoc(t.battery);
+    setBattTxt(`${fmt0(t.battery * 100)} %`);
+    battLevel(t.battery < 0.1 ? 'crit' : t.battery < 0.25 ? 'low' : 'ok');
 
     rev(c.reverser > 0 ? 'fwd' : c.reverser < 0 ? 'rev' : 'neutral');
     sig(c.indicators === 2 ? 'hazard' : c.indicators === 1 ? 'right' : c.indicators === -1 ? 'left' : 'off');

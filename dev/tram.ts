@@ -152,7 +152,7 @@ const nMod = spec.moduleLengths.length;
 const modules: ModulePose[] = spec.moduleLengths.map(() => ({ pos: [0, 0, 0], yaw: 0, pitch: 0, roll: 0 }));
 const state: TramState = {
   trackId: 'sandbox', s: 0, v: 0, a: 0, jerk: 0, tractionForce: 0, brakeForce: 0, motorLoad: 0, motorSpeed: 0, slip: 0, squeal: 0,
-  lineVoltage: 750, pantograph: 1, sanding: false, trackBrakeApplied: false, emergencyApplied: false, vigilance: 0,
+  lineVoltage: 750, pantograph: 1, powerSource: 'line', battery: 0.8, holdingBrake: false, indicatorLit: false, sanding: false, trackBrakeApplied: false, emergencyApplied: false, vigilance: 0,
   doorsLeft: { phase: 'closed', open: 0 }, doorsRight: { phase: 'closed', open: 0 }, doorsLocked: true,
   modules, bogies: spec.bogieOffsets.slice(), sway: 0, passengers: 87, odometer: 12345,
 };
@@ -161,8 +161,8 @@ const controls: TramControlState = {
   doorRelease: 'none', doorClose: false, wiper: 0, headlights: 1, indicators: 0, cabLight: false, saloonLights: true,
 };
 const env: EnvState = {
-  timeOfDay: 14, dayOfYear: 160, sunDir: [-0.5, 0.75, -0.35], moonDir: [0, -1, 0], sunElevation: 0.8, moonPhase: 0.5, weather: 'clear',
-  cloudCover: 0.2, rain: 0, snow: 0, fog: 0, wetness: 0, wind: [0, 0], lightning: 0, streetLights: false, windowsLit: 0, adhesion: 1,
+  timeOfDay: 14, dayOfYear: 160, sunDir: [-0.5, 0.75, -0.35], moonDir: [0, -1, 0], sunElevation: 0.8, moonPhase: 0.5, weather: 'clear', daylight: 1,
+  cloudCover: 0.2, rain: 0, snow: 0, fog: 0, snowCover: 0, wetness: 0, wind: [0, 0], lightning: 0, streetLights: false, windowsLit: 0, adhesion: 1,
 };
 function poseModules() {
   let start = 0;
@@ -201,6 +201,7 @@ function applyNight(n: boolean) {
   night = n;
   env.sunElevation = n ? -0.3 : 0.8;
   env.timeOfDay = n ? 22.5 : 14;
+  env.daylight = n ? 0 : 1;
   env.streetLights = n;
   sun.intensity = n ? 0.0 : 3.2;
   hemi.intensity = n ? 0.05 : 1.1;
@@ -251,6 +252,7 @@ let speedKmh = 0;
 let doorTarget = 0;
 let pantoTarget = 1;
 let fixedDt = 0;
+let noWire = params.get('nowire') === '1';
 sb.onFrame((dt) => {
   if (fixedDt) dt = fixedDt;
   state.v = speedKmh / 3.6;
@@ -261,7 +263,10 @@ sb.onFrame((dt) => {
   state.doorsRight.phase = state.doorsLeft.phase;
   state.doorsLocked = state.doorsLeft.open === 0;
   state.pantograph += Math.sign(pantoTarget - state.pantograph) * Math.min(Math.abs(pantoTarget - state.pantograph), dt * 0.3);
-  state.lineVoltage = state.pantograph > 0.98 ? 748 : 0;
+  state.lineVoltage = state.pantograph > 0.98 && !noWire ? 748 : 0;
+  state.powerSource = state.lineVoltage > 0 ? 'line' : state.battery > 0 ? 'battery' : 'none';
+  state.indicatorLit = controls.indicators !== 0 && Math.floor(performance.now() / 333) % 2 === 0;
+  state.holdingBrake = speedKmh === 0;
   state.tractionForce = controls.master > 0 ? controls.master * spec.maxTractiveEffort : 0;
   state.brakeForce = controls.master < 0 ? -controls.master * 60000 : 0;
   tram.update(state, controls, env, dt);
@@ -294,6 +299,9 @@ interface SetOpts {
   curve?: boolean;
   master?: number;
   indicators?: -1 | 0 | 1 | 2;
+  /** Battery state of charge 0..1; nowire: no overhead wire above the pantograph (battery mode). */
+  battery?: number;
+  nowire?: boolean;
   saloon?: boolean;
   cabLight?: boolean;
   release?: 'none' | 'left' | 'right' | 'both';
@@ -326,6 +334,8 @@ function set(o: SetOpts) {
   }
   if (o.master !== undefined) controls.master = o.master;
   if (o.indicators !== undefined) controls.indicators = o.indicators;
+  if (o.battery !== undefined) state.battery = o.battery;
+  if (o.nowire !== undefined) noWire = o.nowire;
   if (o.saloon !== undefined) controls.saloonLights = o.saloon;
   if (o.cabLight !== undefined) controls.cabLight = o.cabLight;
   if (o.release !== undefined) controls.doorRelease = o.release;

@@ -146,17 +146,17 @@ describe('longitudinal performance', () => {
     expect(sawFric).toBe(true);
     expect(aWorst).toBeGreaterThan(-1.5);
     r.run(0.1);
-    expect(r.tram.aux.holdingBrake).toBe(true);
+    expect(r.tram.state.holdingBrake).toBe(true);
     expect(r.tram.state.v).toBe(0);
   });
 
-  it('ED brake fades at low speed and friction takes over (no regen when pantograph is down)', () => {
+  it('ED brake fades at low speed and friction takes over (no regen without any power: empty battery, pantograph down)', () => {
     const r = rig(flat());
     r.tram.setSpeed(5 * KMH);
     r.c.master = -0.5;
     r.run(0.5);
     expect(r.tram.state.motorLoad).toBeLessThan(0);
-    const q = rig(flat(), { powered: false });
+    const q = rig(flat(), { powered: false, battery: 0 });
     q.c.pantographUp = false;
     q.tram.setSpeed(50 * KMH);
     q.c.master = -1;
@@ -308,8 +308,8 @@ describe('adhesion', () => {
 });
 
 describe('interlocks', () => {
-  it('no traction without pantograph', () => {
-    const r = rig(flat(), { powered: false });
+  it('no traction without pantograph when the battery is empty; the pantograph restores it', () => {
+    const r = rig(flat(), { powered: false, battery: 0 });
     r.c.master = 1;
     r.run(5);
     expect(r.tram.state.v).toBe(0);
@@ -338,7 +338,17 @@ describe('interlocks', () => {
     r.run(3);
     expect(r.tram.state.pantograph).toBe(0);
     expect(r.tram.state.lineVoltage).toBe(0);
-    expect(r.tram.state.tractionForce).toBe(0);
+    expect(r.tram.state.powerSource).toBe('battery');
+    expect(r.tram.state.tractionForce).toBeGreaterThan(0); // keeps pulling on battery
+
+    const q = rig(flat());
+    q.c.master = 1;
+    q.run(3);
+    q.tram.setBattery(0);
+    q.c.pantographUp = false;
+    q.run(0.2);
+    expect(q.tram.state.powerSource).toBe('none');
+    expect(q.tram.state.tractionForce).toBe(0); // no battery: traction is cut at once
   });
 
   it('no traction with reverser in neutral', () => {
@@ -536,7 +546,7 @@ describe('gradients and holding brake', () => {
     r.run(20, () => (minV = Math.min(minV, r.tram.state.v)));
     expect(r.tram.state.s).toBe(100);
     expect(minV).toBe(0);
-    expect(r.tram.aux.holdingBrake).toBe(true);
+    expect(r.tram.state.holdingBrake).toBe(true);
     // hill start
     r.c.master = 1;
     r.run(10, () => (minV = Math.min(minV, r.tram.state.v)));
@@ -661,7 +671,7 @@ describe('ride, events and fittings', () => {
     expect(ticks[1].on).toBe(false);
     r.c.indicators = 0;
     r.run(0.05);
-    expect(r.tram.aux.indicatorLit).toBe(false);
+    expect(r.tram.state.indicatorLit).toBe(false);
     r.events.length = 0;
     r.c.wiper = 1;
     r.run(5);
@@ -859,5 +869,204 @@ describe('determinism and robustness', () => {
     expect(s.pantograph).toBe(0);
     expect(s.doorsLocked).toBe(true);
     expect(s.odometer).toBe(0);
+  });
+});
+
+describe('battery and catenary', () => {
+  const KWH = 3.6e6;
+  const wired = (s0: number, s1: number, len = 4000) => makeStraightTrack(len, { catenary: [{ s0, s1 }] });
+  const toKmh = (r: Rig, kmh: number, max = 90) => r.runUntil(() => r.tram.state.v >= kmh * KMH, max);
+
+  it('pantograph raised under wire: line power, voltage, and the battery recharges (tapering when full)', () => {
+    const r = rig(flat(), { battery: 0.5 });
+    expect(r.tram.state.powerSource).toBe('line');
+    const b0 = r.tram.state.battery;
+    r.run(30);
+    // 150 kW x 0.95 x 30 s = 1.19 kWh of 45 kWh = 2.6 % (a bit less: the tram also holds still, tapering is off below 80 %)
+    const gain = r.tram.state.battery - b0;
+    expect(gain).toBeGreaterThan(0.024);
+    expect(gain).toBeLessThan(0.028);
+    expect(r.tram.state.lineVoltage).toBeGreaterThan(700);
+    expect(r.events.some((e) => e.type === 'powerSource')).toBe(false); // starts on the line, no change
+    const full = rig(flat(), { battery: 1 });
+    full.run(20);
+    expect(full.tram.state.battery).toBe(1);
+  });
+
+  it('battery only: pantograph down draws traction and auxiliaries from the battery, line voltage reads 0', () => {
+    const r = rig(flat(), { powered: false, battery: 0.8 });
+    expect(r.tram.state.powerSource).toBe('battery');
+    r.c.master = 1;
+    r.run(10);
+    expect(r.tram.state.v).toBeGreaterThan(3);
+    expect(r.tram.state.lineVoltage).toBe(0);
+    expect(r.tram.state.battery).toBeLessThan(0.8);
+    // standing still, only the auxiliaries (30 kW) draw
+    const q = rig(flat(), { powered: false, battery: 0.8 });
+    q.run(60);
+    const used = (0.8 - q.tram.state.battery) * 45 * KWH;
+    expect(used).toBeCloseTo(30_000 * 60, -4);
+  });
+
+  it('battery-only acceleration is slower above the power knee and limited to batteryPower', () => {
+    const line = rig(flat());
+    const bat = rig(flat(), { powered: false });
+    line.c.master = 1;
+    bat.c.master = 1;
+    let pMaxBat = 0;
+    let pMaxLine = 0;
+    const tLine = line.runUntil(() => line.tram.state.v >= 65 * KMH, 120, () => (pMaxLine = Math.max(pMaxLine, line.tram.state.tractionForce * line.tram.state.v)));
+    const tBat = bat.runUntil(() => bat.tram.state.v >= 65 * KMH, 120, () => (pMaxBat = Math.max(pMaxBat, bat.tram.state.tractionForce * bat.tram.state.v)));
+    expect(tLine && tBat).toBe(true);
+    expect(bat.t).toBeGreaterThan(line.t + 2);
+    expect(pMaxBat).toBeLessThanOrEqual(URBOS_LIEGE.batteryPower * 1.01);
+    expect(pMaxBat).toBeGreaterThan(URBOS_LIEGE.batteryPower * 0.9);
+    expect(pMaxLine).toBeGreaterThan(URBOS_LIEGE.batteryPower * 1.2);
+    // the initial (adhesion / tractive effort limited) acceleration is the same
+    const a = rig(flat());
+    const b = rig(flat(), { powered: false });
+    a.c.master = b.c.master = 1;
+    a.run(3);
+    b.run(3);
+    expect(Math.abs(a.tram.state.v - b.tram.state.v)).toBeLessThan(0.05);
+  });
+
+  it('state of charge falls under traction and recovers through regenerative braking', () => {
+    const r = rig(flat(), { powered: false, battery: 0.8 });
+    r.c.master = 1;
+    toKmh(r, 50);
+    r.c.master = 0;
+    const socFast = r.tram.state.battery;
+    expect(socFast).toBeLessThan(0.8 - 0.002);
+    // brake to a stop: regen charges the battery (more than the auxiliaries draw)
+    r.c.master = -0.6;
+    let regen = 0;
+    r.runUntil(() => r.tram.state.v < 0.5, 60, () => (regen = Math.min(regen, r.tram.state.motorLoad)));
+    expect(regen).toBeLessThan(-0.2);
+    expect(r.tram.state.battery).toBeGreaterThan(socFast + 0.0005);
+    // net energy of the whole accelerate/brake cycle stays positive
+    expect(r.tram.state.battery).toBeLessThan(0.8);
+  });
+
+  it('energy use per km on battery is in a plausible range (stop-start service)', () => {
+    const r = rig(flat(), { powered: false, battery: 0.8, passengers: 90 });
+    const s0 = r.tram.state.s;
+    // 3 x (accelerate to ~40 km/h, coast, brake to stop, dwell 20 s)
+    for (let i = 0; i < 3; i++) {
+      r.c.master = 1;
+      toKmh(r, 40);
+      r.c.master = 0;
+      r.run(15);
+      r.c.master = -0.7;
+      r.runUntil(() => r.tram.state.v < 0.05, 60);
+      r.c.master = 0;
+      r.run(20);
+    }
+    const km = (r.tram.state.s - s0) / 1000;
+    const kwhPerKm = ((0.8 - r.tram.state.battery) * 45) / km;
+    expect(kwhPerKm).toBeGreaterThan(1);
+    expect(kwhPerKm).toBeLessThan(6);
+  });
+
+  it('wire end: a raised pantograph loses the line, the tram carries on on battery and the arm is flagged', () => {
+    const r = rig(wired(0, 600), { s: 400 });
+    r.c.master = 0.6;
+    expect(r.tram.state.powerSource).toBe('line');
+    expect(r.tram.pantographOffWire).toBe(false);
+    const ok = r.runUntil(() => r.tram.state.powerSource !== 'line', 60);
+    expect(ok).toBe(true);
+    // the pantograph (11 m behind the nose) is at the end of the wire
+    expect(r.tram.pantographS).toBeGreaterThan(599);
+    expect(r.tram.pantographS).toBeLessThan(601);
+    expect(r.tram.state.powerSource).toBe('battery');
+    expect(r.tram.state.lineVoltage).toBe(0);
+    expect(r.tram.pantographOffWire).toBe(true);
+    expect(r.tram.state.pantograph).toBe(1);
+    expect(r.events.filter((e) => e.type === 'powerSource')).toEqual([{ type: 'powerSource', source: 'battery' }]);
+    const v = r.tram.state.v;
+    r.run(5);
+    expect(r.tram.state.v).toBeGreaterThan(v); // traction not interrupted
+    // lowering clears the flag
+    r.c.pantographUp = false;
+    r.run(1);
+    expect(r.tram.pantographOffWire).toBe(false);
+  });
+
+  it('raising the pantograph where there is no wire makes no contact, then connects when the wire starts', () => {
+    const r = rig(wired(500, 4000), { s: 100, powered: false });
+    r.c.pantographUp = true;
+    r.run(6);
+    expect(r.tram.state.pantograph).toBe(1); // over-extended to its stop
+    expect(r.tram.state.powerSource).toBe('battery');
+    expect(r.tram.state.lineVoltage).toBe(0);
+    expect(r.tram.pantographOffWire).toBe(true);
+    r.c.master = 0.7;
+    const ok = r.runUntil(() => r.tram.state.powerSource === 'line', 90);
+    expect(ok).toBe(true);
+    expect(r.tram.pantographS).toBeGreaterThan(499);
+    expect(r.tram.pantographS).toBeLessThan(502);
+    expect(r.tram.pantographOffWire).toBe(false);
+    expect(r.tram.state.lineVoltage).toBeGreaterThan(600);
+    expect(r.events.filter((e) => e.type === 'powerSource').map((e) => (e.type === 'powerSource' ? e.source : ''))).toEqual(['line']);
+  });
+
+  it('raising in time before the wire starts gives line power right at the wire', () => {
+    const r = rig(wired(800, 4000), { s: 100, powered: false });
+    r.c.master = 0.5;
+    r.runUntil(() => r.tram.pantographS >= 800 - 4.5 * (r.tram.state.v + 0.01), 120);
+    r.c.pantographUp = true;
+    expect(r.tram.pantographOffWire).toBe(false);
+    r.runUntil(() => r.tram.state.powerSource === 'line', 20);
+    expect(r.tram.pantographS).toBeGreaterThanOrEqual(799);
+    expect(r.tram.pantographS).toBeLessThan(815);
+  });
+
+  it('empty battery: no traction until power returns; running flat while moving stops the traction', () => {
+    const r = rig(flat(), { powered: false, battery: 0.01 });
+    r.c.master = 1;
+    const ok = r.runUntil(() => r.tram.state.powerSource === 'none', 60);
+    expect(ok).toBe(true);
+    expect(r.tram.state.battery).toBe(0);
+    r.run(0.5);
+    expect(r.tram.state.tractionForce).toBe(0);
+    expect(r.events.some((e) => e.type === 'powerSource' && e.source === 'none')).toBe(true);
+    // it coasts, braking is by friction only
+    const v = r.tram.state.v;
+    r.c.master = -0.5;
+    r.run(1);
+    expect(r.tram.state.motorLoad).toBe(0);
+    expect(r.tram.state.brakeForce).toBeGreaterThan(2000);
+    expect(r.tram.state.v).toBeLessThan(v);
+    // pantograph up under wire brings it back
+    r.c.pantographUp = true;
+    r.c.master = 0;
+    r.run(5);
+    expect(r.tram.state.powerSource).toBe('line');
+    r.c.master = 1;
+    r.run(3);
+    expect(r.tram.state.tractionForce).toBeGreaterThan(10_000);
+  });
+
+  it('low state of charge derates the battery power', () => {
+    const full = rig(flat(), { powered: false, battery: 0.8 });
+    const low = rig(flat(), { powered: false, battery: 0.02 });
+    full.c.master = low.c.master = 1;
+    full.tram.setSpeed(15);
+    low.tram.setSpeed(15);
+    full.run(1);
+    low.run(1);
+    expect(low.tram.state.tractionForce * low.tram.state.v).toBeLessThan(0.7 * full.tram.state.tractionForce * full.tram.state.v);
+  });
+
+  it('reset: powered on a catenary-free spot gives a raised arm without line power', () => {
+    const r = rig(wired(2000, 4000), { s: 100, powered: false });
+    r.tram.reset(100, true);
+    expect(r.tram.state.pantograph).toBe(1);
+    expect(r.tram.state.powerSource).toBe('battery');
+    expect(r.tram.pantographOffWire).toBe(true);
+    r.tram.reset(2500, true);
+    expect(r.tram.state.powerSource).toBe('line');
+    expect(r.tram.state.lineVoltage).toBe(750);
+    expect(r.tram.pantographOffWire).toBe(false);
   });
 });

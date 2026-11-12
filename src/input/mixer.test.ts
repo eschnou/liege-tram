@@ -251,7 +251,7 @@ describe('gamepad source blending', () => {
 
 describe('assists', () => {
   it('auto-start raises the pantograph and selects forward; auto dead-man is always held', () => {
-    const m = createMixer({ autoDeadman: true, autoStart: true, simplifiedDoors: false });
+    const m = createMixer({ autoDeadman: true, autoStart: true, autoPantograph: true, simplifiedDoors: false });
     m.applyAssists();
     const f = createSourceFrame();
     m.prepare(f);
@@ -261,8 +261,40 @@ describe('assists', () => {
     expect(s.deadman).toBe(true);
   });
 
+  it('auto-pantograph follows the catenary feed, overrides manual toggles, and does nothing without a feed or when off', () => {
+    const m = createMixer({ autoDeadman: false, autoStart: true, autoPantograph: true, simplifiedDoors: false });
+    const frame = () => {
+      const f = createSourceFrame();
+      m.prepare(f);
+      return m.update(0.016, [f]);
+    };
+    m.applyAssists();
+    expect(frame().pantographUp).toBe(true); // no feed yet: auto-start raises it
+    m.setCatenary(false);
+    expect(frame().pantographUp).toBe(false);
+    m.apply('pantographToggle'); // a manual raise off the wire is overridden
+    expect(frame().pantographUp).toBe(false);
+    m.setCatenary(true);
+    expect(frame().pantographUp).toBe(true);
+    m.apply('pantographToggle');
+    expect(frame().pantographUp).toBe(true);
+    m.setCatenary(undefined); // unknown: manual control again
+    m.apply('pantographToggle');
+    expect(frame().pantographUp).toBe(false);
+    // starting on a catenary-free section: auto-start keeps the arm down
+    m.setCatenary(false);
+    m.reset();
+    expect(m.state.pantographUp).toBe(false);
+    m.assists.autoPantograph = false;
+    m.setCatenary(true);
+    m.apply('pantographToggle');
+    expect(frame().pantographUp).toBe(true);
+    m.setCatenary(false);
+    expect(frame().pantographUp).toBe(true); // assist off: the feed is ignored
+  });
+
   it('reset returns to a cold cab, then re-applies assists', () => {
-    const m = createMixer({ autoDeadman: false, autoStart: false, simplifiedDoors: false });
+    const m = createMixer({ autoDeadman: false, autoStart: false, autoPantograph: false, simplifiedDoors: false });
     m.apply('headlightsCycle');
     m.apply('pantographToggle');
     m.reset();

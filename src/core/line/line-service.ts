@@ -31,6 +31,8 @@ export const ARRIVE_AFTER = 8;
 /** Overspeed trips above limit + this (m/s), and re-arms below limit + OVERSPEED_OFF. */
 export const OVERSPEED_ON = 0.83;
 export const OVERSPEED_OFF = 0.1;
+/** Seconds a raised pantograph may stay under no wire before it is penalised. */
+export const OFF_WIRE_GRACE = 1.5;
 
 export type LinePhase = 'running' | 'approaching' | 'atStation' | 'finished';
 
@@ -138,6 +140,8 @@ export class LineService {
   private wrongSideFlag = false;
   private offPlatformFlag = false;
   // rules
+  private offWireTime = 0;
+  private offWirePenalised = false;
   private over = false;
   private overLast = 0;
   private overT = -1e9;
@@ -231,6 +235,8 @@ export class LineService {
     const st = this.tram.state;
     this.prevEmergency = st.emergencyApplied;
     this.prevVigilance = st.vigilance;
+    this.offWireTime = 0;
+    this.offWirePenalised = false;
     const sc = this.score;
     sc.total = sc.punctuality = sc.stops = sc.comfort = sc.rules = 0;
     sc.stopsServed = sc.stopsMissed = sc.overspeeds = sc.violations = 0;
@@ -298,6 +304,17 @@ export class LineService {
     this.prevEmergency = st.emergencyApplied;
     if (st.vigilance === 2 && this.prevVigilance !== 2) this.penalise('rules', -5, 'Veille automatique : freinage de pénalité');
     this.prevVigilance = st.vigilance;
+    // pantograph raised with no wire above it (catenary-free section, or run off the end of the wire)
+    if (this.tram.pantographOffWire) {
+      this.offWireTime += dt;
+      if (this.offWireTime >= OFF_WIRE_GRACE && !this.offWirePenalised) {
+        this.offWirePenalised = true;
+        this.penalise('rules', -3, 'Pantographe levé hors caténaire');
+      }
+    } else {
+      this.offWireTime = 0;
+      this.offWirePenalised = false;
+    }
     // comfort accounting while moving
     if (av > 1) {
       this.movingTime += dt;

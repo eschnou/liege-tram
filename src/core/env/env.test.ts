@@ -201,6 +201,8 @@ describe('Environment', () => {
     expect(thunders.length).toBeLessThan(40);
     expect(flashFrames).toBeGreaterThan(thunders.length * 3);
     for (const t of thunders) if (t.type === 'thunder') expect(t.distance).toBeGreaterThan(300);
+    for (const t of thunders) if (t.type === 'thunder') expect(Math.abs(t.bearing ?? 99)).toBeLessThanOrEqual(Math.PI);
+    expect(new Set(thunders.map((t) => (t.type === 'thunder' ? t.bearing : 0))).size).toBeGreaterThan(2);
   });
 
   it('wind is gusty but bounded', () => {
@@ -241,5 +243,44 @@ describe('Environment', () => {
       seen.add(env.state.weather);
     }
     expect(seen.size).toBeGreaterThan(2);
+  });
+
+  it('daylight: 0 at night, smooth through twilight, 1 in bright sun, reduced by overcast', () => {
+    const env = new Environment({ dayOfYear: 172, weather: 'clear' });
+    env.setTime(1);
+    expect(env.state.daylight).toBe(0);
+    let prev = 0;
+    let maxStep = 0;
+    for (let h = 3; h <= 8; h += 1 / 60) {
+      env.setTime(h);
+      maxStep = Math.max(maxStep, Math.abs(env.state.daylight - prev));
+      prev = env.state.daylight;
+    }
+    expect(maxStep).toBeLessThan(0.03); // per minute
+    env.setTime(13);
+    const clear = env.state.daylight;
+    expect(clear).toBeGreaterThan(0.99);
+    env.setWeather('storm', 0);
+    expect(env.state.daylight).toBeLessThan(clear - 0.1);
+    expect(env.state.daylight).toBeGreaterThan(0.5);
+    env.setWeather('overcast', 0);
+    expect(env.state.daylight).toBeLessThan(clear);
+  });
+
+  it('snowCover builds in snowfall, melts slowly afterwards and is washed away by rain', () => {
+    const env = new Environment({ weather: 'clear', dayOfYear: 20, timeOfDay: 13 });
+    expect(env.state.snowCover).toBe(0);
+    env.setWeather('snow', 0);
+    env.setSnowCover(0);
+    for (let i = 0; i < 20 * 60; i++) env.step(1);
+    expect(env.state.snowCover).toBeGreaterThan(0.6);
+    const peak = env.state.snowCover;
+    env.setWeather('clear', 0);
+    for (let i = 0; i < 600; i++) env.step(1);
+    expect(env.state.snowCover).toBeLessThan(peak);
+    expect(env.state.snowCover).toBeGreaterThan(peak - 0.7);
+    env.setWeather('rain', 0);
+    for (let i = 0; i < 1200; i++) env.step(1);
+    expect(env.state.snowCover).toBe(0);
   });
 });

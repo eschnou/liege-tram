@@ -391,7 +391,9 @@ export class Simulation {
 
   /** Put a tram on a stop point (or any s), powered, and restart its driver and line service. */
   private place(t: SimTram, s: number, powered: boolean): void {
+    // Pantograph up only where there is wire above it (stations on catenary-free sections start on battery).
     t.tram.reset(s, powered);
+    if (powered && !t.tram.wireAtPantograph) t.tram.reset(s, false);
     t.driver.reset();
     t.line.reset();
     t.prevS = t.tram.state.s;

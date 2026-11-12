@@ -70,13 +70,25 @@ export function createThunder(rig: Rig, bufs: Buffers): AudioModule {
       const lp = kit.filt('lowpass', cutoff, 0.6);
       const g = kit.shot(bufs.thunder(n++), lp, d.now + delay, gain * 0.6);
       if (!g) return;
-      lp.connect(out);
+      // direction: pan by the strike bearing relative to where the listener faces (yaw convention, 0 = north = -Z)
+      let panner: StereoPannerNode | null = null;
+      if (e.bearing !== undefined && typeof kit.ctx.createStereoPanner === 'function') {
+        const fw = d.frame?.listener.forward ?? [0, 0, -1];
+        const h = Math.hypot(fw[0], fw[2]) || 1;
+        const sx = -Math.sin(e.bearing);
+        const sz = -Math.cos(e.bearing);
+        const pan = clamp(sx * (-fw[2] / h) + sz * (fw[0] / h), -1, 1); // dot(strike dir, listener right = (-fz, fx))
+        panner = kit.ctx.createStereoPanner();
+        panner.pan.value = pan * 0.85;
+        lp.connect(panner).connect(out);
+      } else lp.connect(out);
       kit.count++;
       // clean up the filter after playback (thunder is 9 s long)
       const stopAt = d.now + delay + 10;
       const cleaner = kit.ctx.createConstantSource();
       cleaner.onended = () => {
         lp.disconnect();
+        panner?.disconnect();
         kit.count--;
       };
       cleaner.start(0);

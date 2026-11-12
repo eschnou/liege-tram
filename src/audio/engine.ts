@@ -30,7 +30,7 @@ export function createAudio(opts: AudioOptions = {}): AudioEngine {
   const bufs = createBuffers(kit);
   const rng = mulberry32(seed * 7919);
 
-  const d: Derived = { now: 0, dt: 0, speed: 0, powered: false, cab: 0, frame: null as unknown as AudioFrame };
+  const d: Derived = { now: 0, dt: 0, speed: 0, powered: false, onLine: false, cab: 0, frame: null as unknown as AudioFrame };
   const rig: Rig = { kit, buses, rng, d };
 
   const spatial = createSpatial(rig, bufs, opts.maxSpatialVoices ?? 10);
@@ -76,7 +76,8 @@ export function createAudio(opts: AudioOptions = {}): AudioEngine {
       d.now = ctx.currentTime;
       d.dt = dt;
       d.speed = Math.abs(Number.isFinite(s.v) ? s.v : 0);
-      d.powered = s.pantograph > 0.9 && s.lineVoltage > 300;
+      d.powered = s.powerSource !== 'none';
+      d.onLine = s.powerSource === 'line' && s.pantograph > 0.9;
       d.cab = cab;
       d.frame = frame;
       const m = s.modules;

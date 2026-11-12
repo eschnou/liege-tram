@@ -4,3 +4,4 @@ dist
 tools/pipeline/.cache
 shots
 *.log
+docs/reference/photos/*.jpg

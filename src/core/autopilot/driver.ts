@@ -11,7 +11,11 @@
  *   tram.step(dt, controls, env.state);
  *
  * Behaviour
- *  - Start-up: pantograph up (waits for contact), reverser forward, dead-man held, lights per environment.
+ *  - Start-up: pantograph up only when there is wire above it (waits for contact; on a catenary-free section it
+ *    stays down and the tram starts on battery), reverser forward, dead-man held, lights per environment.
+ *  - Pantograph: lowered shortly before the wire ends (at standstill when the wire ends within 30 m of a stop),
+ *    raised again so that it is up when the wire starts (on the move; at standstill only when the wire is already
+ *    above it). Wire gaps shorter than 15 m are ridden through with the arm up. Never raised under no wire.
  *  - Speed: tracks min(limit - margin, braking envelope to every lower limit / curve cap ahead, stop curves).
  *    Braking curves use a design deceleration = min(comfort, 70 % of what the adhesion allows) so low adhesion
  *    automatically means earlier, gentler braking. Sand is used when adhesion is poor.
@@ -58,6 +62,12 @@ const OBSTACLE_STANDOFF = 8;
 const REACTION = 1.0;
 const MASTER_RATE = 1.2;
 const PROXIMITY = 1.0;
+/** Wire gaps shorter than this are ridden through with the pantograph raised, m. */
+const MIN_WIRE_GAP = 15;
+/** At standstill the pantograph is lowered when the wire ends this close ahead of it, m. */
+const STILL_LOWER_DIST = 30;
+/** Distance margin for raising the pantograph ahead of a wire start, m. */
+const RAISE_MARGIN = 3;
 
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x);
 const smoothstep = (a: number, b: number, x: number) => {
@@ -102,6 +112,7 @@ export class TramDriver {
   private emergencyLatch = false;
   private wiperOn = 0;
   private atBuffer = false;
+  private panTimer = 0;
   // per-update inputs
   private obsGap = Infinity;
   private obsSpeed = 0;
@@ -140,11 +151,11 @@ export class TramDriver {
     const c = this.controls;
     Object.assign(c, defaultControls());
     c.deadman = true;
-    c.pantographUp = true;
     c.reverser = 1;
+    this.managePantograph();
     this.stopIdx = 0;
     while (this.stopIdx < this.stops.length && this.stops[this.stopIdx].s < st.s - PROXIMITY - 0.5) this.stopIdx++;
-    this.phase = st.pantograph >= 0.98 ? 'running' : 'startup';
+    this.phase = this.pantographSettled() ? 'running' : 'startup';
     this.reason = this.phase;
     if (this.phase === 'running') this.afterStartup();
   }
@@ -181,13 +192,17 @@ export class TramDriver {
     c.deadman = true;
     c.doorClose = false;
     this.applyFittings(env);
+    this.panTimer += dt;
+    if (this.panTimer >= 0.1) {
+      this.panTimer = 0;
+      this.managePantograph();
+    }
     switch (this.phase) {
       case 'startup':
         this.timer += dt;
-        c.pantographUp = true;
         c.reverser = 1;
         c.master = this.holdMaster(dt);
-        if (this.tram.state.pantograph >= 0.98 && this.tram.state.lineVoltage > 500 && this.timer > 1) this.afterStartup();
+        if (this.pantographSettled() && this.timer > 1) this.afterStartup();
         break;
       case 'dwell':
         this.dwell(dt, env);
@@ -210,6 +225,54 @@ export class TramDriver {
   }
 
   // ───────────────────────── internals ─────────────────────────
+
+  /**
+   * First wire boundary ahead of the pantograph. `up` = distance to where the wire starts (when there is none above
+   * it now), else distance to where it ends (gaps shorter than MIN_WIRE_GAP do not count). Infinity within `horizon`.
+   */
+  private wireBoundary(from: number, under: boolean, horizon: number): number {
+    const track = this.track;
+    for (let d = 1; d <= horizon; d++) {
+      const w = track.hasCatenaryAt(from + d);
+      if (w === under) continue;
+      if (!under) return d;
+      let resumes = false;
+      for (let k = 1; k <= MIN_WIRE_GAP && !resumes; k++) resumes = track.hasCatenaryAt(from + d + k);
+      if (!resumes) return d;
+      d += MIN_WIRE_GAP;
+    }
+    return Infinity;
+  }
+
+  /** Whether the pantograph should be raised now (never under no wire; down before the wire ends). */
+  private pantographWanted(): boolean {
+    const tram = this.tram;
+    const v = Math.abs(tram.state.v);
+    const p = tram.pantographS;
+    const under = this.track.hasCatenaryAt(p);
+    if (under) {
+      const still = v < 0.5;
+      const dEnd = this.wireBoundary(p, true, STILL_LOWER_DIST + v * 3);
+      // Once lowered (at a stop), stay down while the wire end is still close: no flip-flop when pulling away.
+      const lowerDist = this.controls.pantographUp ? (still ? STILL_LOWER_DIST : v * 1.0 + 4) : STILL_LOWER_DIST + v * 3;
+      return dEnd > lowerDist;
+    }
+    // Raising takes ~4 s to reach contact: start it so that the arm is up when the wire begins. Standing still the
+    // arm is only raised once the wire is (almost) above it: a raised arm without wire is a fault.
+    const dStart = this.wireBoundary(p, false, RAISE_MARGIN + v * tram.tuning.pantographRaiseTime);
+    return dStart <= RAISE_MARGIN + v * (tram.tuning.pantographRaiseTime - 0.6);
+  }
+
+  private managePantograph(): void {
+    this.controls.pantographUp = this.pantographWanted();
+  }
+
+  /** The pantograph has reached what the driver asked for and the tram has power. */
+  private pantographSettled(): boolean {
+    const st = this.tram.state;
+    if (this.controls.pantographUp) return st.pantograph >= 0.98 && st.lineVoltage > 500;
+    return st.pantograph <= 0.02 && st.powerSource !== 'none';
+  }
 
   private afterStartup(): void {
     const st = this.tram.state;

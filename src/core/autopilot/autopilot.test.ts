@@ -350,3 +350,101 @@ describe('determinism', () => {
 });
 
 void (null as unknown as EnvState);
+
+describe('pantograph and catenary-free sections', () => {
+  const wire = (ranges: { s0: number; s1: number }[], len = 4000) => makeStraightTrack(len, { kmh: 50, catenary: ranges });
+
+  it('never starts with the pantograph raised under no wire: cold start on a catenary-free section runs on battery', () => {
+    const r = rig(wire([{ s0: 1500, s1: 4000 }]), [], { powered: false, s: 100 });
+    r.runUntil(() => r.tram.state.v > 8, 40);
+    expect(r.tram.state.v).toBeGreaterThan(8);
+    expect(r.tram.state.pantograph).toBe(0);
+    expect(r.tram.state.powerSource).toBe('battery');
+    expect(r.count('pantograph')).toBe(0);
+    // also when the world starts it "powered": a driver that finds the arm up under no wire lowers it
+    const q = rig(wire([{ s0: 1500, s1: 4000 }]), [], { powered: true, s: 100 });
+    expect(q.tram.pantographOffWire).toBe(true);
+    q.runUntil(() => false, 4);
+    expect(q.tram.state.pantograph).toBe(0);
+    expect(q.tram.pantographOffWire).toBe(false);
+  });
+
+  it('lowers before the wire ends, raises as the wire starts, all on the move, and stops exactly at the marks', () => {
+    // wire-free start, wire 900-2600, wire-free end. Stops: 400 (battery), 1500 (wire), 3000 (battery, after the wire end)
+    const marks = [400, 1500, 3000];
+    const data = wire([{ s0: 900, s1: 2600 }]);
+    const r = rig(data, stopsAt(marks), { powered: false, s: 60, minDwell: 8 });
+    let offWire = 0;
+    let raisedAt = -1;
+    let loweredAt = -1;
+    r.tram.bus.on('pantograph', (e) => {
+      if (e.up && raisedAt < 0) raisedAt = r.tram.pantographS;
+      if (!e.up && raisedAt >= 0 && loweredAt < 0) loweredAt = r.tram.pantographS;
+    });
+    const sources: string[] = [];
+    const contactAt: number[] = [];
+    r.tram.bus.on('powerSource', (e) => {
+      sources.push(e.source);
+      contactAt.push(r.tram.pantographS);
+    });
+    let minBattery = 1;
+    const errors: number[] = [];
+    let lastIdx = -1;
+    for (let i = 0; i < 120 * 600 && r.driver.phase !== 'terminated'; i++) {
+      r.step();
+      if (r.tram.pantographOffWire) offWire++;
+      minBattery = Math.min(minBattery, r.tram.state.battery);
+      if (r.driver.phase === 'dwell' && r.driver.stopIdx !== lastIdx) {
+        lastIdx = r.driver.stopIdx;
+        errors.push(r.tram.state.s - marks[lastIdx]);
+      }
+    }
+    expect(r.driver.phase).toBe('terminated');
+    expect(errors.length).toBe(3);
+    for (const e of errors) expect(Math.abs(e)).toBeLessThan(0.5);
+    expect(offWire).toBe(0);
+    expect(sources).toEqual(['line', 'battery']);
+    // up just as the wire starts (the arm needs ~4 s: contact within a few metres of the wire start)
+    expect(raisedAt).toBeLessThan(900);
+    expect(raisedAt).toBeGreaterThan(900 - 70);
+    expect(contactAt[0]).toBeGreaterThanOrEqual(900);
+    expect(contactAt[0]).toBeLessThan(915);
+    // down before the wire ends: the standing stop at 1500 is on wire, the next boundary is moving at 2600
+    expect(loweredAt).toBeGreaterThan(2600 - 40);
+    expect(loweredAt).toBeLessThan(2600);
+    expect(minBattery).toBeGreaterThan(0.6);
+    expect(r.count('emergencyBrake')).toBe(0);
+  });
+
+  it('wire ending close beyond a stop: lowers at standstill during the dwell; wire starting at a stop: raises at standstill', () => {
+    const data = wire([{ s0: 1400, s1: 1515 }, { s0: 2481, s1: 4000 }]);
+    const marks = [1500, 2500, 3200];
+    // start in front of the first stop under wire, pantograph raised
+    const r = rig(data, stopsAt(marks), { powered: true, s: 1400, minDwell: 14 });
+    let atFirstStop: boolean | undefined;
+    let atSecondStop: { up: boolean; src: string } | undefined;
+    for (let i = 0; i < 120 * 400 && r.driver.phase !== 'terminated'; i++) {
+      r.step();
+      if (r.driver.phase === 'dwell' && r.driver.stopIdx === 0 && r.driver.openTime > 6 && atFirstStop === undefined) atFirstStop = r.driver.controls.pantographUp;
+      if (r.driver.phase === 'dwell' && r.driver.stopIdx === 1 && r.driver.openTime > 8 && atSecondStop === undefined) {
+        atSecondStop = { up: r.driver.controls.pantographUp, src: r.tram.state.powerSource };
+      }
+    }
+    expect(atFirstStop).toBe(false); // lowered at the stop, wire ends 20 m ahead of the arm
+    expect(atSecondStop).toEqual({ up: true, src: 'line' }); // wire already above the arm at the 2500 stop
+    expect(r.tram.pantographOffWire).toBe(false);
+    expect(r.driver.phase).toBe('terminated');
+  });
+
+  it('rides through short wire gaps with the arm up', () => {
+    const r = rig(wire([{ s0: 0, s1: 1000 }, { s0: 1010, s1: 4000 }]), [], { powered: true, s: 100 });
+    let lowered = 0;
+    r.tram.bus.on('pantograph', (e) => {
+      if (!e.up) lowered++;
+    });
+    r.runUntil(() => r.tram.state.s > 1300, 120);
+    expect(r.tram.state.s).toBeGreaterThan(1300);
+    expect(lowered).toBe(0);
+    expect(r.tram.state.pantograph).toBe(1);
+  });
+});

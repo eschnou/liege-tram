@@ -45,6 +45,10 @@ export function describeEvent(e: SimEvent): ToastSpec | null {
       return { key: 'emergency', kind: e.on ? 'danger' : 'info', title: e.on ? 'Freinage d’urgence' : 'Freinage d’urgence relâché', ms: 3500 };
     case 'pantograph':
       return { key: 'panto', kind: 'info', title: e.up ? 'Pantographe levé' : 'Pantographe baissé', ms: 2500 };
+    case 'powerSource':
+      if (e.source === 'line') return { key: 'power', kind: 'info', title: 'Alimentation par la caténaire', sub: 'Recharge de la batterie', ms: 3500 };
+      if (e.source === 'battery') return { key: 'power', kind: 'info', title: 'Marche sur batterie', sub: 'Plus de tension de ligne', ms: 3500 };
+      return { key: 'power', kind: 'danger', title: 'Batterie vide', sub: 'Plus de traction — levez le pantographe sous caténaire', ms: 7000 };
     case 'doorChime':
       if (e.kind === 'closeWarning') return { key: 'doors', kind: 'warn', title: 'Fermeture des portes', ms: 2500 };
       return null;

@@ -81,7 +81,7 @@ export function createTraction(rig: Rig): AudioModule {
       gear.f.set(Math.max(40, gm), 0.02);
       gear2.f.set(Math.max(80, gm * 2), 0.02);
 
-      const w = 0.045; // overall whine level
+      const w = 0.045 * (d.onLine ? 1 : 0.85); // overall whine level; battery sections are quieter
       car.a.set(lv.whine * w * (regen ? 1.2 : 1), 0.03);
       carSq.a.set(lv.whine * w * (regen ? 0.15 : 0.5), 0.03);
       harm.a.set(lv.harm * w * 0.6, 0.03);
@@ -90,8 +90,10 @@ export function createTraction(rig: Rig): AudioModule {
       motor.a.set(lv.motor * 0.05 * (regen ? 0.6 : 1), 0.05);
       gear.a.set(lv.gear * 0.03, 0.08);
       gear2.a.set(lv.gear * 0.012, 0.08);
-      choke1.a.set(lv.choke * 0.012, 0.05);
-      choke2.a.set(lv.choke * 0.005, 0.05);
+      // the line choke / filter only hums when fed from the wire (pantograph down: none)
+      const ck = d.onLine ? lv.choke : 0;
+      choke1.a.set(ck * 0.012, 0.05);
+      choke2.a.set(ck * 0.005, 0.05);
       toneF.set(lv.brightness, 0.1);
       gurgleA.set(lv.gurgle * 0.22, 0.06);
       lfoF.set(10 + fm * 1.6, 0.05);

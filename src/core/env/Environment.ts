@@ -1,6 +1,6 @@
 import type { EnvState, IEventBus, WeatherKind } from '../contracts.ts';
 import { LIEGE, brusselsUtcOffset, daysSinceJ2000, horizontalToDir, isLeapYear, moonHorizontal, moonIllumination, refraction, sunHorizontal, type Horizontal } from './astro.ts';
-import { naturalIlluminance, type NaturalLightInput } from './light.ts';
+import { daylightLevel, naturalIlluminance, type NaturalLightInput } from './light.ts';
 import { ValueNoise1D, mulberry32 } from './rng.ts';
 import { WEATHER_NEXT, WEATHER_PRESETS, copyParams, type WeatherParams } from './weather.ts';
 
@@ -68,6 +68,8 @@ export class Environment {
   illuminance = 0;
   /** Current gust strength 0..1 (render can use it for tree sway etc.). */
   gustiness = 0;
+  /** Bearing of the latest lightning strike (same value as the `thunder` event), radians, yaw convention. */
+  strikeBearing = 0;
 
   private readonly rng: () => number;
   private readonly gustNoise: ValueNoise1D;
@@ -107,10 +109,12 @@ export class Environment {
       sunElevation: 0,
       moonPhase: 0,
       weather: w,
+      daylight: 1,
       cloudCover: 0,
       rain: 0,
       snow: 0,
       fog: 0,
+      snowCover: 0,
       wetness: 0,
       wind: [0, 0],
       lightning: 0,
@@ -154,11 +158,17 @@ export class Environment {
       this.transT = 0;
       copyParams(this.to, this.cur);
       this.settleGround();
+      this.updateDerived(0, true);
     } else {
       this.transDur = transitionSeconds;
       this.transT = 0;
     }
     this.applyWeather();
+  }
+
+  /** Force the snow lying on the ground (0..1). */
+  setSnowCover(c: number): void {
+    this.state.snowCover = clamp01(c);
   }
 
   /** Force ground wetness (0..1), e.g. "it rained an hour ago". */
@@ -291,7 +301,10 @@ export class Environment {
           amp *= 0.45 + this.rng() * 0.5;
         } else p.amp = 0;
       }
-      this.bus?.emit({ type: 'thunder', distance });
+      // Strike direction in the world frame (yaw convention: 0 = north/-Z, counter-clockwise positive), in (-pi, pi].
+      const bearing = (this.rng() * 2 - 1) * Math.PI;
+      this.strikeBearing = bearing;
+      this.bus?.emit({ type: 'thunder', distance, bearing });
     }
     if (this.strikeT >= 0) {
       this.strikeT += dt;
@@ -358,6 +371,10 @@ export class Environment {
       const eq = a / (a + b);
       s.wetness = eq + (s.wetness - eq) * Math.exp(-(a + b) * worldDt);
     }
+    // Snow lying on the ground: builds up in snowfall (full cover after ~7 min of heavy snow), melts when the snow has
+    // stopped (faster in sunshine), is washed away by rain.
+    const melt = s.snow < 0.05 ? (1 + 2 * Math.max(0, s.sunDir[1])) / 2400 : 0;
+    s.snowCover = clamp01(s.snowCover + worldDt * (s.snow / 400 - melt - s.rain / 300));
     // Rail contamination: washed off by sustained rain, rebuilds slowly when the rail is dry.
     const wash = s.rain * K_WASH * smooth(0.3, 0.8, s.wetness);
     const soil = s.wetness < 0.15 ? K_SOIL : 0;
@@ -373,6 +390,8 @@ export class Environment {
     const s = this.state;
     s.cloudCover = c.cloudCover;
     s.fog = c.fog;
+    if (c.snow > 0.2) s.snowCover = Math.min(1, c.snow * 1.1);
+    else if (c.rain > 0.2) s.snowCover = 0;
     const b = this.dryRate() * (1 - Math.min(1, (c.rain + 0.25 * c.snow) * 8));
     s.wetness = a + b > 0 ? a / (a + b) : 0;
     if (c.rain + c.snow < 0.02) s.wetness = Math.min(s.wetness, 0.3);
@@ -390,6 +409,7 @@ export class Environment {
     L.rain = s.rain;
     L.fog = s.fog;
     L.snow = s.snow;
+    s.daylight = daylightLevel(s.sunElevation, s.cloudCover, s.rain, s.fog, s.snow);
     const lux = naturalIlluminance(L);
     this.illuminance = lux;
     // Photocell with hysteresis; on a discontinuous jump (setTime) use the midpoint.

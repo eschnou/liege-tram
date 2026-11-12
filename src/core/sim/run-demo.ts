@@ -23,7 +23,7 @@ const view = sim.line.view;
 
 const log = (t: number, msg: string) => console.log(`[${t.toFixed(1).padStart(7)}s] ${msg}`);
 let nextRow = 0;
-const interesting = new Set<SimEvent['type']>(['stationApproach', 'stationArrived', 'stationDeparted', 'announcement', 'overspeed', 'signalPassedAtDanger', 'score', 'collision', 'emergencyBrake', 'vigilance']);
+const interesting = new Set<SimEvent['type']>(['stationApproach', 'stationArrived', 'stationDeparted', 'announcement', 'overspeed', 'signalPassedAtDanger', 'score', 'collision', 'emergencyBrake', 'vigilance', 'powerSource', 'pantograph']);
 sim.bus.onAny((e) => {
   if (!interesting.has(e.type)) return;
   const { type, ...rest } = e as SimEvent & Record<string, unknown>;
@@ -42,7 +42,7 @@ while (sim.time < maxMin * 60 && !view.finished) {
       sim.time,
       `s=${st.s.toFixed(0).padStart(5)} v=${(st.v * 3.6).toFixed(1).padStart(5)} km/h lim=${(view.speedLimit * 3.6).toFixed(0).padStart(3)} ` +
         `next=${view.hasNextStop ? view.nextStop.name + ' ' + view.nextStop.distance.toFixed(0) + 'm' : '-'} dev=${view.scheduleDeviation.toFixed(0)}s ` +
-        `pax=${st.passengers} drv=${d.phase}/${d.reason} score=${sim.line.score.total.toFixed(0)}`,
+        `pan=${st.pantograph.toFixed(1)} src=${st.powerSource} bat=${(st.battery * 100).toFixed(0)}% pax=${st.passengers} drv=${d.phase}/${d.reason} score=${sim.line.score.total.toFixed(0)}`,
     );
   }
 }

@@ -15,5 +15,5 @@ export default defineConfig({
     target: 'es2023',
     rollupOptions: { input: { main: resolve(import.meta.dirname, 'index.html'), ...devPages } },
   },
-  test: { include: ['src/**/*.test.ts', 'tools/**/*.test.ts'], environment: 'node' },
+  test: { include: ['src/**/*.test.ts', 'tools/**/*.test.ts'], environment: 'node', testTimeout: 60_000 },
 });

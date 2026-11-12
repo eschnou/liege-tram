@@ -26,4 +26,8 @@ export const URBOS_LIEGE: TramSpec = {
   maxAccel: 1.2,
   jerkLimit: 1.2,
   doorsPerSide: 8,
+  seats: 62,
+  lineVoltage: 750,
+  batteryCapacity: 45 * 3.6e6, // ~45 kWh usable, estimate (not published)
+  batteryPower: 500_000, // estimate
 };

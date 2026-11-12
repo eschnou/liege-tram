@@ -144,9 +144,11 @@ export function createInput(target: HTMLElement, opts: InputOptions = {}): Input
     assists,
     setAssists(a) {
       const wasAuto = assists.autoStart;
+      const wasPanto = assists.autoPantograph;
       Object.assign(assists, a);
-      if (assists.autoStart && !wasAuto) mixer.applyAssists();
+      if ((assists.autoStart && !wasAuto) || (assists.autoPantograph && !wasPanto && assists.autoStart)) mixer.applyAssists();
     },
+    setCatenary: (has) => mixer.setCatenary(has),
     reset: () => mixer.reset(),
     controls: mixer.state,
     gamepadStatus: () => gamepad?.status() ?? { connected: false, name: '' },

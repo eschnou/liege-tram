@@ -42,7 +42,7 @@ function row(): void {
       st.motorLoad.toFixed(2).padStart(6),
       st.slip.toFixed(2).padStart(6),
       st.lineVoltage.toFixed(0).padStart(7),
-      tram.aux.holdingBrake ? '  yes' : '   no',
+      st.holdingBrake ? '  yes' : '   no',
     ].join(' '),
   );
 }

@@ -7,6 +7,7 @@ const cloud = (dy: number) =>
 
 export const ICON = {
   pantograph: svg('<path d="M5 20h14M8.5 20 12 12l3.5 8M12 12V6M7.5 6h9"/>'),
+  battery: svg('<rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M22 10.5v3M10.5 9.5 8.5 12.5h3.2l-2 3"/>'),
   headlight: svg('<path d="M4 7c4.5 0 7.5 2 7.5 5S8.5 17 4 17z"/><path d="M15 8.5h5M15 12h5M15 15.5h5"/>'),
   wiper: svg('<path d="M3 19.5C6 9 18 9 21 19.5"/><path d="M12 19.5 6.5 9"/>'),
   bulb: svg('<path d="M9.5 18h5M10.5 21h3M12 3.5a5.5 5.5 0 0 0-3.3 9.9c.6.5.8 1.1.8 1.9v.2h5v-.2c0-.8.2-1.4.8-1.9A5.5 5.5 0 0 0 12 3.5z"/>'),

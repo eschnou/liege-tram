@@ -114,6 +114,17 @@ function buildPiecewise<S extends { s0: number; s1: number }, T>(
   return pw;
 }
 
+function mergeRanges(r: readonly { s0: number; s1: number }[]): { s0: number; s1: number }[] {
+  const sorted = r.map((g) => ({ s0: Math.min(g.s0, g.s1), s1: Math.max(g.s0, g.s1) })).sort((a, b) => a.s0 - b.s0);
+  const out: { s0: number; s1: number }[] = [];
+  for (const g of sorted) {
+    const last = out[out.length - 1];
+    if (last !== undefined && g.s0 <= last.s1) last.s1 = Math.max(last.s1, g.s1);
+    else out.push(g);
+  }
+  return out;
+}
+
 export class TrackPath implements ITrackPathEx {
   readonly id: string;
   readonly length: number;
@@ -132,6 +143,8 @@ export class TrackPath implements ITrackPathEx {
   private readonly limits: Piecewise<number>;
   private readonly surfaces: Piecewise<TrackSurface>;
   private readonly street: readonly { s0: number; s1: number }[];
+  /** Wired ranges, sorted and merged; `undefined` = wired everywhere. */
+  private readonly wire: readonly { s0: number; s1: number }[] | undefined;
   private readonly scratch: TrackSample = createTrackSample();
 
   constructor(data: TrackData, opts: TrackPathOptions = {}) {
@@ -216,6 +229,7 @@ export class TrackPath implements ITrackPathEx {
     this.grad = grad;
     this.pointsS = [...data.points_s].filter((p) => p >= 0 && p <= length).sort((a, b) => a - b);
     this.street = data.streetRunning;
+    this.wire = data.catenary === undefined ? undefined : mergeRanges(data.catenary);
 
     const defKmh = opts.defaultSpeedKmh ?? 50;
     this.limits = buildPiecewise(length, data.speedLimits, defKmh / 3.6, (cov) => Math.min(...cov.map((c) => c.kmh)) / 3.6);
@@ -255,6 +269,14 @@ export class TrackPath implements ITrackPathEx {
 
   surfaceAt(s: number): TrackSurface {
     return this.surfaces.at(s);
+  }
+
+  /** True where overhead wire exists (all of the track when the data has no `catenary` ranges). */
+  hasCatenaryAt(s: number): boolean {
+    const w = this.wire;
+    if (w === undefined) return true;
+    for (let i = 0; i < w.length; i++) if (s >= w[i].s0 && s <= w[i].s1) return true;
+    return false;
   }
 
   isStreetRunning(s: number): boolean {

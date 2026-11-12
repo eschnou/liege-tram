@@ -63,6 +63,15 @@ export interface TramTuning {
   drivelineEfficiency: number;
   pantographRaiseTime: number;
   pantographLowerTime: number;
+  /** Distance from the nose to the pantograph (first passenger module), m. */
+  pantographOffset: number;
+  /** Traction battery: charging power from the line (W) up to `batteryTaperSoc`, then tapering to 0 at full. */
+  batteryChargePower: number;
+  batteryTaperSoc: number;
+  /** Charge efficiency into the battery (line charging and regeneration). */
+  batteryEfficiency: number;
+  /** Traction power on battery is derated linearly below this state of charge. */
+  batteryDerateSoc: number;
 
   // Dead-man
   vigilanceMovingSpeed: number;
@@ -136,6 +145,11 @@ export const DEFAULT_TUNING: TramTuning = {
   drivelineEfficiency: 0.9,
   pantographRaiseTime: 4,
   pantographLowerTime: 3,
+  pantographOffset: 11,
+  batteryChargePower: 150_000,
+  batteryTaperSoc: 0.8,
+  batteryEfficiency: 0.95,
+  batteryDerateSoc: 0.05,
 
   vigilanceMovingSpeed: 0.5,
   vigilanceWarnDelay: 2.5,
@@ -163,6 +177,8 @@ export const DEFAULT_TUNING: TramTuning = {
 export interface TramOptions {
   /** Seeds track irregularities and joint placement (default 1). */
   seed?: number;
+  /** Initial battery state of charge, 0..1 (default 0.8). */
+  battery?: number;
   /** Initial passenger count (default 90). */
   passengers?: number;
   tuning?: Partial<TramTuning>;

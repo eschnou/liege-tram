@@ -36,7 +36,7 @@ export const DEFAULT_SETTINGS: MenuSettings = {
   weather: 'clear',
   quality: 'high',
   volume: 0.8,
-  assists: { autoDeadman: false, autoStart: true, simplifiedDoors: false },
+  assists: { autoDeadman: false, autoStart: true, autoPantograph: true, simplifiedDoors: false },
 };
 
 const hhmm = (t: number) => {
@@ -114,7 +114,8 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
 
   const assistDefs: { key: keyof MenuSettings['assists']; label: string; hint: string }[] = [
     { key: 'autoDeadman', label: 'Veille automatique', hint: 'Plus besoin de maintenir la touche de veille.' },
-    { key: 'autoStart', label: 'Démarrage automatique', hint: 'Pantographe levé et inverseur en avant dès le départ.' },
+    { key: 'autoStart', label: 'Démarrage automatique', hint: 'Pantographe levé (sous caténaire) et inverseur en avant dès le départ.' },
+    { key: 'autoPantograph', label: 'Pantographe automatique', hint: 'Levé sous caténaire, baissé sur les sections sans caténaire (marche sur batterie).' },
     { key: 'simplifiedDoors', label: 'Portes simplifiées', hint: 'Une seule touche libère ou ferme les deux côtés.' },
   ];
   const assistInputs = new Map<string, HTMLInputElement>();

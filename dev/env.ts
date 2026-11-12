@@ -26,6 +26,7 @@ import {
 } from 'three';
 import type { WeatherKind } from '../src/core/contracts.ts';
 import { Environment } from '../src/core/env/index.ts';
+import { EventBus } from '../src/core/events.ts';
 import { createSandbox } from '../src/render/sandbox.ts';
 import { createSkyEnvironment } from '../src/render/env/index.ts';
 
@@ -33,7 +34,9 @@ const params = new URLSearchParams(location.search);
 const sb = createSandbox({ cameraPos: [0, 1.7, 14], target: [0, 4, -30], fov: 60 });
 const { scene, renderer, camera, controls, quality } = sb;
 
+const bus = new EventBus();
 const environment = new Environment({
+  bus,
   seed: 1,
   timeOfDay: Number(params.get('t') ?? 12),
   dayOfYear: Number(params.get('d') ?? 172),
@@ -41,6 +44,10 @@ const environment = new Environment({
   timeScale: Number(params.get('ts') ?? 0),
 });
 const sky = createSkyEnvironment(sb);
+// the flash direction follows the thunder bearing (the app does the same with the real bus)
+bus.on('thunder', (e) => {
+  if (e.bearing !== undefined) sky.setStrikeBearing(e.bearing);
+});
 
 // ───────── procedural textures ─────────
 function rand(seed: number) {

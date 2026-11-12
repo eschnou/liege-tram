@@ -46,6 +46,7 @@ export interface HudOptions {
 export interface MenuAssists {
   autoDeadman: boolean;
   autoStart: boolean;
+  autoPantograph: boolean;
   simplifiedDoors: boolean;
 }
 

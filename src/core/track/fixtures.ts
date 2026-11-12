@@ -13,6 +13,8 @@
  * Gradient: +2.5 % over s 540-800, -3 % over s 1000-1300 (smooth transitions). Turnouts at s = 620 and 1100.
  * Surfaces: ballast 0-250, asphalt 250-600, concrete 600-900 (street running), paved 900-1100, grass 1100-end.
  * Speed limits: 50, 70 (100-270), 15 (270-360), 50, 30 (900-1000), 70 (1000-1300), 50.
+ * Overhead wire (`catenary`) only over s 330-1050: like the real line the start (Gare, battery) and the end after the
+ * wire ends at the 1050 stop run on battery with the pantograph down.
  */
 import type { TrackSurface, Vec3 } from '../contracts.ts';
 import type { TrackData } from '../../world/schema.ts';
@@ -99,6 +101,7 @@ export function makeTestTrack(): TrackData {
     ],
     points_s: [620, 1100],
     streetRunning: [{ s0: 250, s1: 900 }],
+    catenary: [{ s0: 330, s1: 1050 }],
   };
 }
 
@@ -109,6 +112,8 @@ export interface StraightTrackOptions {
   surface?: TrackSurface;
   id?: string;
   pointsS?: number[];
+  /** Ranges with overhead wire (default: wired everywhere). */
+  catenary?: { s0: number; s1: number }[];
 }
 
 /** Straight track heading north, 1 m spacing. Used by the vehicle tests (long runs, constant gradients). */
@@ -122,5 +127,6 @@ export function makeStraightTrack(length: number, opts: StraightTrackOptions = {
     speedLimits: [{ s0: 0, s1: length, kmh: opts.kmh ?? 70 }],
     points_s: opts.pointsS ?? [],
     streetRunning: [],
+    ...(opts.catenary !== undefined ? { catenary: opts.catenary } : {}),
   };
 }

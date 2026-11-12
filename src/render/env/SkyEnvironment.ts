@@ -44,7 +44,7 @@ export interface EnvUniforms {
   uWetness: IUniform<number>;
   uRain: IUniform<number>;
   uSnow: IUniform<number>;
-  /** 0..1 snow lying on the ground (render-side accumulation). */
+  /** 0..1 snow lying on the ground (`EnvState.snowCover`). */
   uSnowCover: IUniform<number>;
   /** 0 full day … 1 full night (from natural illuminance). */
   uNight: IUniform<number>;
@@ -78,6 +78,11 @@ export interface SkyEnvironment {
   setShadowFocus(position: Vector3 | Vec3, forward?: Vector3 | Vec3): void;
   /** Drop all temporal smoothing and rebuild the environment map on the next update (after a time/weather jump). */
   invalidate(): void;
+  /**
+   * Direction of the next lightning flash: the `bearing` of the `thunder` event (radians, yaw convention: 0 = north,
+   * counter-clockwise positive). The app forwards it when the event arrives; without it a random direction is used.
+   */
+  setStrikeBearing(bearing: number): void;
   /** Debug/perf numbers. */
   readonly stats: { envUpdates: number; lastEnvMs: number; exposure: number; gain: number; lux: number; visibility: number };
   /** Dev-only hooks (perf breakdown in dev/env.ts). Not part of the stable API. */
@@ -282,6 +287,7 @@ export function createSkyEnvironment(ctx: RenderContext): SkyEnvironment {
   let first = true;
   let snap = true;
   let lastLightning = 0;
+  let strikeBearing: number | undefined;
   let envAge = 1e9;
   const envKey = new Float32Array(8).fill(-99);
   const curKey = new Float32Array(8);
@@ -437,8 +443,10 @@ export function createSkyEnvironment(ctx: RenderContext): SkyEnvironment {
 
     // Lightning.
     if (env.lightning > 0 && lastLightning === 0) {
-      const ang = Math.random() * Math.PI * 2;
-      (skyU.uFlashDir.value as Vector3).set(Math.cos(ang), 0.3, Math.sin(ang)).normalize();
+      // yaw convention (0 = -Z, CCW positive): forward = (-sin, -cos); same bearing as the thunder event.
+      const ang = strikeBearing ?? Math.random() * Math.PI * 2;
+      strikeBearing = undefined;
+      (skyU.uFlashDir.value as Vector3).set(-Math.sin(ang), 0.3, -Math.cos(ang)).normalize();
     }
     lastLightning = env.lightning;
     uniforms.uLightning.value = env.lightning;
@@ -528,9 +536,7 @@ export function createSkyEnvironment(ctx: RenderContext): SkyEnvironment {
     uniforms.uWetness.value = env.wetness;
     uniforms.uRain.value = env.rain;
     uniforms.uSnow.value = env.snow;
-    const sc = uniforms.uSnowCover;
-    if (snap) sc.value = env.snow > 0.2 ? Math.min(1, env.snow * 1.1) : 0;
-    else sc.value = Math.min(1, Math.max(0, sc.value + dt * (env.snow / 400 - (env.snow < 0.05 ? (1 + 2 * Math.max(0, env.sunDir[1])) / 2400 : 0) - env.rain / 300)));
+    uniforms.uSnowCover.value = env.snowCover;
     uniforms.uWind.value.set(env.wind[0], env.wind[1]);
 
     // Precipitation.
@@ -606,6 +612,9 @@ export function createSkyEnvironment(ctx: RenderContext): SkyEnvironment {
     setShadowFocus,
     invalidate: () => {
       snap = true;
+    },
+    setStrikeBearing: (b) => {
+      strikeBearing = b;
     },
     dispose() {
       scene.remove(dome, sunLight, sunLight.target, flashLight, rain.mesh, snow.mesh);
