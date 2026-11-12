@@ -8,11 +8,13 @@
  *  - snow on upward-facing bark/needles (`uSnowCover`), rain-darkened, glossier bark (`uWetness`);
  *  - leaf translucency against the sun (scaled by the real sun colour, so nothing glows at night);
  *  - warm light from street lamps on the crown undersides (per-instance lamp proximity × `uStreetLights`);
- *  - LOD cross-fade: complementary screen-door dither on distance from `uViewPos`; fully faded instances are
- *    collapsed in the vertex shader.
+ *  - LOD cross-fade on distance from `uViewPos`: with alpha-to-coverage (MSAA tiers) the coverage alpha is faded,
+ *    incoming band first then outgoing (sequential, since equal-alpha coverage masks overlap instead of complementing
+ *    each other), so MSAA resolves it smoothly; without it (quest / low) a complementary 4×4 screen-door dither.
+ *    Fully faded instances are collapsed in the vertex shader.
  * Instance attribute `aInst` = (pheno index, random, lamp proximity, leaf atlas cell).
  */
-import { Color, DataTexture, DoubleSide, FloatType, MeshDepthMaterial, MeshStandardMaterial, NearestFilter, RGBADepthPacking, RGBAFormat, Vector2, Vector3, type IUniform, type Texture, type WebGLProgramParametersWithUniforms } from 'three';
+import { Color, CustomBlending, ShaderChunk, DataTexture, DoubleSide, FloatType, MeshDepthMaterial, MeshStandardMaterial, NearestFilter, OneFactor, RGBADepthPacking, RGBAFormat, Vector2, Vector3, ZeroFactor, type IUniform, type Material, type Texture, type WebGLProgramParametersWithUniforms } from 'three';
 import type { EnvUniforms } from '../../env/index.ts';
 import { PHENOS, phenoState, type PhenoState } from './species.ts';
 
@@ -30,9 +32,11 @@ export interface VegShared {
   /** Recompute the seasonal state (call when the day changes). */
   setDay(day: number): void;
   viewPos: Vector3;
+  /** MSAA samples of the default framebuffer (canvas), used when no render target is bound. */
+  canvasSamples: number;
 }
 
-export function createVegShared(env: EnvUniforms, leafTex: Texture, barkTex: Texture, atlasSize: number, opts: { shadows: boolean }): VegShared {
+export function createVegShared(env: EnvUniforms, leafTex: Texture, barkTex: Texture, atlasSize: number, opts: { shadows: boolean; canvasSamples: number }): VegShared {
   const P = (i: number) => PHENOS[Math.min(i, PHENOS.length - 1)];
   const viewPos = new Vector3();
   // colour / phenology table: one texel per pheno (x) and property (y), linear RGB
@@ -67,12 +71,15 @@ export function createVegShared(env: EnvUniforms, leafTex: Texture, barkTex: Tex
     uVegTable: { value: tableTex },
     uLitterDay: { value: 0 },
     uDirectAo: { value: opts.shadows ? 0.45 : 0.7 },
-    uLampGain: { value: 1 },
+    uLampGain: { value: 0.7 },
+    /** MSAA samples of the target being drawn (set per draw by `setupCoverageFade`): coverage-fade quantum. */
+    uVegCovSteps: { value: 4 },
   };
   const st: PhenoState = { coverage: 1, autumn: 0, fresh: 0, blossom: 0, litter: 0 };
   return {
     uniforms,
     viewPos,
+    canvasSamples: opts.canvasSamples,
     table: tableTex,
     setDay(day: number) {
       for (let i = 0; i < NPHENO; i++) {
@@ -120,8 +127,9 @@ const VERT_WIND = /* glsl */ `
 vec3 vegOrigin = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 mat3 vegM = mat3(modelMatrix) * mat3(instanceMatrix);
 float vegDist = distance(uViewPos, vegOrigin);
-vFadeIn = smoothstep(uLodIn.x, uLodIn.y, vegDist);
-vFadeOut = 1.0 - smoothstep(uLodOut.x, uLodOut.y, vegDist);
+// linear ramps across the bands (0 = fully out); the fragment shader shapes them (see FRAG_ALBEDO)
+vFadeIn = clamp((vegDist - uLodIn.x) / (uLodIn.y - uLodIn.x), 0.0, 1.0);
+vFadeOut = 1.0 - clamp((vegDist - uLodOut.x) / (uLodOut.y - uLodOut.x), 0.0, 1.0);
 {
   float wspd = length(uWind);
   vec2 wdir = wspd > 0.05 ? uWind / wspd : vec2(0.7071, 0.7071);
@@ -185,6 +193,13 @@ float vegBayer(vec2 p) {
   float m[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
   return (m[k] + 0.5) / 16.0;
 }
+uniform float uVegCovSteps;
+/**
+ * Coverage fade quantised to whole MSAA samples: at k / samples the GPU's alpha-to-coverage gives every pixel the
+ * same sample mask (uniform after resolve); in between, the hardware (Apple / Metal at least) dithers the masks over
+ * 2×2 pixels, which is again a fine dotted pattern.
+ */
+float vegCoverage(float c) { return floor(c * uVegCovSteps + 0.5) / uVegCovSteps; }
 float vegHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 /** Leaf colour for pheno p, per-leaf random r, card random cr, instance random ir. Returns alpha multiplier in .a */
 vec4 vegLeafColour(int p, float r, float cr, float ir, float lum) {
@@ -221,11 +236,17 @@ ${GLSL_FRAG_COMMON}
 
 /** Albedo + alpha. Defines vegAlb, vegA, vegLeaf, vegRough, vegSnow. */
 const FRAG_ALBEDO = /* glsl */ `
-float vegDither = vegBayer(gl_FragCoord.xy);
 #ifdef VEG_DEPTH
   if (vFadeIn < 0.5 || vFadeOut < 0.5) discard;
+#elif defined(ALPHA_TO_COVERAGE)
+  // MSAA tiers: the cross-fade goes through the coverage alpha (applied after three's alpha test, see VEG_A2C_FADE),
+  // resolved smoothly by MSAA. Coverage masks of equal alpha are not complementary, so the bands are sequential: the
+  // incoming LOD reaches full coverage at mid-band, before the outgoing one starts to fade (no see-through gap).
+  float vegCov = vegCoverage(min(clamp(vFadeIn * 2.0, 0.0, 1.0), clamp(vFadeOut * 2.0, 0.0, 1.0)));
 #else
-  if (vegDither < 1.0 - vFadeIn || vegDither >= vFadeOut) discard;
+  // no MSAA (quest / low): complementary 4×4 screen-door dither
+  float vegDither = vegBayer(gl_FragCoord.xy);
+  if (vegDither < 1.0 - smoothstep(0.0, 1.0, vFadeIn) || vegDither >= smoothstep(0.0, 1.0, vFadeOut)) discard;
 #endif
 vec3 vegAlb = vec3(0.5);
 float vegA = 1.0;
@@ -281,6 +302,36 @@ if (vKind < 0.5) {
   }
 }
 `;
+
+/**
+ * LOD cross-fade through alpha-to-coverage: scales the coverage alpha AFTER three's alpha test (which, with A2C,
+ * sharpens the leaf alpha into a ~1 px antialiased edge). `vegCov` comes from FRAG_ALBEDO.
+ */
+export const VEG_A2C_FADE = /* glsl */ `
+#ifdef ALPHA_TO_COVERAGE
+  diffuseColor.a *= vegCov;
+  if (diffuseColor.a <= 0.0) discard;
+#endif
+`;
+
+/**
+ * Alpha-to-coverage materials: (1) keep the destination alpha (blend colour One/Zero = plain overwrite, alpha
+ * Zero/One), so fractional coverage alpha never reaches the drawing buffer (a premultiplied `alpha: true` canvas would
+ * show the page through it, and three r187 always creates its context with alpha); (2) before each draw, publish the
+ * sample count of the bound target to `uVegCovSteps` (the main and post render targets differ in MSAA).
+ */
+export function setupCoverageFade(material: Material, shared: VegShared): void {
+  material.blending = CustomBlending;
+  material.blendSrc = OneFactor;
+  material.blendDst = ZeroFactor;
+  material.blendSrcAlpha = ZeroFactor;
+  material.blendDstAlpha = OneFactor;
+  const steps = shared.uniforms.uVegCovSteps;
+  material.onBeforeRender = (renderer) => {
+    const rt = renderer.getRenderTarget();
+    steps.value = Math.max(1, rt ? rt.samples : shared.canvasSamples);
+  };
+}
 
 /** Snow and wetness on albedo / roughness (needs the view-space normal `normal`). */
 const FRAG_WEATHER = /* glsl */ `
@@ -338,6 +389,14 @@ export interface VegMaterialOptions {
   defines?: string[];
 }
 
+/**
+ * Foliage ignores the pool of real street-lamp PointLights: double-sided, alpha-tested / alpha-to-coverage foliage is
+ * the largest overdraw of the frame, and the lit-fragment loop over 8 point lights made the night cab view ~3× slower
+ * (measured 75 → 18 ms with the vegetation hidden, 1600×900, high tier). Trees already get their street-lamp light
+ * from the per-tree fake term (vLamp × uStreetLights in FRAG_LIGHT_EXTRA); the tram's headlamps (SpotLights) stay.
+ */
+export const VEG_LIGHTS_FRAGMENT_BEGIN = ShaderChunk.lights_fragment_begin.replace('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )', '#if 0 // vegetation: no real point lights');
+
 export function createTreeMaterials(shared: VegShared, o: VegMaterialOptions): { material: MeshStandardMaterial; depth: MeshDepthMaterial } {
   const material = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.85, metalness: 0, alphaTest: 0.5, alphaToCoverage: o.alphaToCoverage });
   material.name = o.name;
@@ -350,7 +409,7 @@ export function createTreeMaterials(shared: VegShared, o: VegMaterialOptions): {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `${(o.defines ?? []).map((d) => `#define ${d}\n`).join('')}#include <common>\n${FRAG_PARS}\nuniform vec3 uSunDir;\nuniform vec3 uSunColor;\nuniform float uStreetLights;\nuniform float uDirectAo;\nuniform float uLampGain;`)
       .replace('#include <map_fragment>', `${FRAG_ALBEDO}\ndiffuseColor.rgb = vegAlb;\ndiffuseColor.a = clamp(vegA, 0.0, 1.0);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>')
+      .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>\n${VEG_A2C_FADE}`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>\nif (vKind > 0.5) { normal = normalize(vNormal); nonPerturbedNormal = normal; }\n${FRAG_WEATHER}\nroughnessFactor = vegRough;`)
       .replace(
         '#include <aomap_fragment>',
@@ -360,9 +419,11 @@ reflectedLight.indirectSpecular *= vAo * vegSpec;
 reflectedLight.directDiffuse *= mix(1.0, vAo, uDirectAo);
 reflectedLight.directSpecular *= vAo * vAo * vegSpec;`,
       )
+      .replace('#include <lights_fragment_begin>', VEG_LIGHTS_FRAGMENT_BEGIN)
       .replace('#include <opaque_fragment>', `${FRAG_LIGHT_EXTRA}\n#include <opaque_fragment>`);
   };
   material.customProgramCacheKey = () => `veg-${o.key}`;
+  if (o.alphaToCoverage) setupCoverageFade(material, shared);
 
   const depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide, alphaTest: 0.5 });
   depth.name = `${o.name} depth`;

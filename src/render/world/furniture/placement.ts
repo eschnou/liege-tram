@@ -7,6 +7,7 @@ import type { Vec2 } from '../../../core/contracts.ts';
 import type { FurnitureData, WorldData } from '../../../world/schema.ts';
 import type { GroundModel } from '../../../world/ground.ts';
 import type { TrackPath } from '../../../core/track/index.ts';
+import { HAND_MODELLED_STATUE_NAMES } from '../landmark-ids.ts';
 
 export type LampClass = 'tram' | 'mast' | 'post';
 
@@ -344,6 +345,19 @@ export function buildSpatial(world: WorldData, tracks: Map<string, TrackPath>, g
 // ─────────────────────────── orientation ───────────────────────────
 
 /** yaw such that the model's front (-Z) points along (dx, dz). */
+/**
+ * Monuments modelled by hand in the `landmarks` part (`HAND_MODELLED_STATUE_NAMES`, located there by their OSM statue
+ * nodes; the equestrian Charlemagne has no node and stands at a fixed spot, see landmarks/monuments.ts). Returns a
+ * predicate true for statue items the furniture part must not draw: a listed name, or any statue within `radius` of
+ * one of those monuments (duplicate / unnamed nodes of the same group).
+ */
+export function handModelledStatueFilter(world: WorldData, radius = 6): (f: FurnitureData) => boolean {
+  const spots: Vec2[] = [[-26, -1143]]; // Charlemagne (landmarks/monuments.ts)
+  for (const f of world.furniture) if (f.kind === 'statue' && f.name && HAND_MODELLED_STATUE_NAMES.has(f.name)) spots.push([f.pos[0], f.pos[2]]);
+  return (f) =>
+    f.kind === 'statue' && ((!!f.name && HAND_MODELLED_STATUE_NAMES.has(f.name)) || spots.some(([x, z]) => Math.hypot(f.pos[0] - x, f.pos[2] - z) < radius));
+}
+
 export const yawToward = (dx: number, dz: number): number => Math.atan2(-dx, -dz);
 
 type Mode = 'toward' | 'away' | 'traffic' | 'free';

@@ -4,7 +4,8 @@
  *
  *   node dev/app-e2e.ts [scenario ...] [--out=shots/app] [--size=1600x900] [--dpr=1] [--q=high]
  *
- * Scenarios (default: all): title, drive, ride, views, dusk, night, rain, summary, perf
+ * Scenarios (default: all): landing, title, drive, views, hud, dusk, night, rain, weather, summary, matrix, perf
+ * (index.html with any URL parameter skips the landing page: every scenario but 'landing' enters directly.)
  * Every console error / page error fails the run (listed at the end). Screenshots go to --out.
  */
 import { chromium, type Page } from 'playwright';
@@ -124,6 +125,71 @@ async function driveToStop(page: Page, target: string): Promise<void> {
 }
 
 // ───────────────────────────── scenarios ─────────────────────────────
+
+if (want('landing')) {
+  // landing page → Démarrer → loading → title menu (wordmark) → run → pause: stop picker, restart there → Quitter
+  const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: dpr });
+  await noHmr(page);
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`[landing] ${m.text()}`);
+  });
+  page.on('pageerror', (e) => errors.push(`[landing] ${String(e)}`));
+  await page.goto(BASE.replace('index.html', ''), { waitUntil: 'networkidle' });
+  const heavy = await ev<number>(page, `performance.getEntriesByType('resource').filter((r) => /three|world\\.json|ground\\.bin/.test(r.name)).length`);
+  note(`  landing: heavy requests before Démarrer: ${heavy}`);
+  await shot(page, '00-landing');
+  const t0 = Date.now();
+  await page.click('.lp-start');
+  await page.waitForFunction(() => (window as unknown as { app?: { state: string } }).app?.state === 'title', null, { timeout: 120_000, polling: 250 });
+  note(`  landing → title menu in ${Date.now() - t0} ms`);
+  await settle(page, 1500);
+  await shot(page, '01-title');
+  await page.click('text=Commencer la conduite');
+  await settle(page, 2500);
+  await tap(page, 'Escape');
+  await settle(page, 600);
+  await page.click('.mn-stop:has-text("Pont d\'Avroy")');
+  await shot(page, '04-pause-menu-stop-picker');
+  await page.click('text=Recommencer à Pont d\'Avroy');
+  await settle(page, 3000);
+  const st = await appState(page);
+  note(`  restarted at Pont d'Avroy: ${JSON.stringify(st)}`);
+  if (Math.abs(st.s - 2007) > 40) errors.push(`[landing] restart at Pont d'Avroy put the tram at s=${st.s}`);
+  await shot(page, '04b-restart-pont-d-avroy');
+  await tap(page, 'Escape');
+  await settle(page, 400);
+  await page.click('.mn-btn.quit');
+  await page.waitForSelector('.lp-start', { timeout: 30_000 });
+  note('  Quitter → back on the landing page');
+  await ev(page, `localStorage.removeItem('liege-tram.settings.v1')`); // the stop picker and HUD choices persist
+  await page.close();
+}
+
+if (want('hud')) {
+  // view-aware HUD layouts: cab = minimal, chase = full, Tab cycles the current class (remembered)
+  const page = await open('time=14&weather=partlyCloudy&mode=drive&play=1&cam=cab');
+  await settle(page, 4000);
+  await shot(page, '16-hud-cab-minimal-at-stop');
+  await tap(page, 'Digit3');
+  await settle(page, 1200);
+  await shot(page, '17-hud-chase-full-timetable');
+  await tap(page, 'Digit1');
+  await tap(page, 'Tab');
+  await settle(page, 600);
+  const l1 = await ev<string>(page, 'window.app.hud.layout');
+  await shot(page, '18-hud-cab-off');
+  await tap(page, 'Tab');
+  const l2 = await ev<string>(page, 'window.app.hud.layout');
+  await tap(page, 'Digit3');
+  await settle(page, 300);
+  const l3 = await ev<string>(page, 'window.app.hud.layout');
+  note(`  HUD layouts: cab after Tab ${l1}, after Tab again ${l2}, chase ${l3}`);
+  if (l1 !== 'off' || l2 !== 'full' || l3 !== 'full') errors.push(`[hud] unexpected layout cycle ${l1}/${l2}/${l3}`);
+  const saved = await ev<string>(page, `localStorage.getItem('liege-tram.settings.v1')`);
+  note(`  remembered: ${saved.match(/"hud\w+":"\w+"/g)?.join(' ')}`);
+  await ev(page, `localStorage.removeItem('liege-tram.settings.v1')`);
+  await page.close();
+}
 
 if (want('title')) {
   const page = await open('time=12.5&weather=clear');
@@ -273,14 +339,57 @@ if (want('summary')) {
   await page.close();
 }
 
+if (want('matrix')) {
+  // weather × time of day, from the cab and from the chase camera, at one place on Boulevard d'Avroy; contact sheets
+  const page = await open('q=high&time=12.5&weather=clear&mode=ride&play=1&cam=cab&dynres=0');
+  // (cut to the rain-at-night defect and its neighbours: machine-load rule; `--full` for all 36 cells)
+  const full = opt.full !== undefined;
+  const times: [string, number][] = full ? [['noon', 12.5], ['dusk', 21.6], ['night', 23.3]] : [['dusk', 21.6], ['night', 23.3]];
+  const weathers = full ? ['clear', 'overcast', 'rain', 'storm', 'fog', 'snow'] : ['clear', 'rain', 'storm'];
+  const cells: string[] = [];
+  for (const cam of full ? ['cab', 'chase'] : ['cab', 'chase']) {
+    await ev(page, `window.app.camera_('${cam}')`);
+    for (const [tn, h] of times)
+      for (const w of weathers) {
+        if (!full && cam === 'chase' && (tn !== 'night' || w === 'storm')) continue;
+        await ev(page, `(window.app.teleport(1690, 8), window.app.setTime(${h}), window.app.setWeather('${w}', 0), 0)`);
+        await settle(page, 3200);
+        const name = `m-${cam}-${tn}-${w}`;
+        await shot(page, name);
+        const st = await ev<Record<string, unknown>>(page, `({ expo: +window.app.sky.stats.exposure.toFixed(2), wiper: window.app.sim.playerDriver.controls.wiper, rain: +window.app.env.state.rain.toFixed(2), wet: +window.app.env.state.wetness.toFixed(2), programs: window.app.programCount })`);
+        note(`    ${name} ${JSON.stringify(st)}`);
+        cells.push(`${out}/${name}.png`);
+      }
+  }
+  await page.close();
+  // contact sheets (python3 + PIL): one per camera, rows = time of day, columns = weather
+  const { execFileSync } = await import('node:child_process');
+  {
+    const cam = 'all';
+    const files = cells;
+    const py = `import sys
+from PIL import Image, ImageDraw
+files = sys.argv[2:]
+W, H, C = 400, 225, 3 if len(files) < 12 else 6
+sheet = Image.new('RGB', (C * W, ((len(files) + C - 1) // C) * (H + 18)), (16, 18, 22))
+d = ImageDraw.Draw(sheet)
+for i, f in enumerate(files):
+    im = Image.open(f).convert('RGB').resize((W, H), Image.LANCZOS)
+    x, y = (i % C) * W, (i // C) * (H + 18)
+    sheet.paste(im, (x, y + 18))
+    d.text((x + 6, y + 3), f.split('/')[-1][2:-4], fill=(230, 230, 230))
+sheet.save(sys.argv[1])`;
+    execFileSync('python3', ['-I', '-c', py, `${out}/matrix-${cam}.png`, ...files]);
+    note(`  contact sheet ${out}/matrix-${cam}.png`);
+  }
+}
+
 if (want('perf')) {
   const results: unknown[] = [];
   const sizes: [string, number, number, number][] = opt.perfsizes
     ? (JSON.parse(opt.perfsizes) as [string, number, number, number][])
     : [
         ['high', 1600, 900, 1],
-        ['high', 1440, 900, 2],
-        ['quest', 1600, 900, 1],
       ];
   for (const [q, w, h, d] of sizes) {
     const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: d });
@@ -292,19 +401,14 @@ if (want('perf')) {
     await page.goto(`${BASE}?q=${q}&time=14&weather=clear&mode=ride&play=1&dynres=0&cam=cab${opt.perfq ? `&${opt.perfq}` : ""}`, { waitUntil: 'load' });
     await page.waitForFunction(() => (window as unknown as { app?: { state: string } }).app?.state === 'running', null, { timeout: 120_000, polling: 250 });
     const loadMs = Date.now() - t0;
-    for (const [where, s] of [
-      ['Guillemins', 203],
-      ['Boulevard d’Avroy', 1400],
-    ] as const) {
-      await ev(page, `window.app.teleport(${s}, 0)`);
-      await ev(page, 'window.app.sim.timeScale = 0');
-      await page.waitForTimeout(4000);
-      const live = await ev<Record<string, number>>(page, 'window.app.measure(5)');
-      const r = await ev<Record<string, unknown>>(page, 'window.app.bench(20)');
-      results.push({ q, size: `${w}x${h}@${d}`, where, loadMs, live, ...r });
-      note(`  perf ${q} ${w}x${h}@${d} ${where}: live ${JSON.stringify(live)} · gpu-synced ${r.frameMs} ms · main ${JSON.stringify(r.mainPass)} +shadow ${JSON.stringify(r.withShadowPass)}`);
-      await page.screenshot({ path: `${out}/perf-${q}-${w}x${h}@${d}-${s}.png` });
-    }
+    // one 30 s autopilot capture (machine-load rule): leaving Guillemins, then along the Boulevard d'Avroy
+    await ev(page, 'window.app.teleport(1250, 10)');
+    await page.waitForTimeout(3000);
+    const prof = await ev<Record<string, unknown>>(page, `window.app.profile(${Number(opt.perfsecs ?? 30)})`);
+    const r = await ev<Record<string, unknown>>(page, 'window.app.bench(10)');
+    results.push({ q, size: `${w}x${h}@${d}`, where: 'autopilot Avroy', loadMs, programs: await ev<number>(page, 'window.app.programCount'), profile: prof, mainPass: r.mainPass, withShadowPass: r.withShadowPass, perPart: r.perPart });
+    note(`  perf ${q} ${w}x${h}@${d}: frame interval ${JSON.stringify(prof.interval)} · cpu ${JSON.stringify(prof.cpu)} · programs created during capture ${prof.programsCreated} · main pass ${JSON.stringify(r.mainPass)}`);
+    await page.screenshot({ path: `${out}/perf-${q}-${w}x${h}@${d}.png` });
     await page.close();
   }
   writeFileSync(`${out}/perf.json`, JSON.stringify(results, null, 2));

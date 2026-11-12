@@ -6,7 +6,7 @@ import { DOOR_FR, WEATHER_FR, WIPER_FR, distanceParts, fmt0, fmt1, signed1, sign
 import { ICON } from './icons.ts';
 import { createHelp } from './help.ts';
 import { createToasts, describeEvent } from './toasts.ts';
-import type { HelpBinding, Hud, HudOptions, HudView } from './types.ts';
+import type { HelpBinding, Hud, HudLayout, HudOptions, HudSchedule, HudView } from './types.ts';
 
 const GAUGE_MAX = 80; // km/h at the end of the arc
 const CX = 120;
@@ -58,12 +58,14 @@ const TEMPLATE = `
         <div class="lt-cap"><span data-ref="lineName">Ligne T1</span> · direction<span class="lt-modetag" data-ref="modeTag" hidden>Balade</span></div>
         <div class="lt-dest" data-ref="dest"></div>
       </div>
+      <ol class="lt-tt" data-ref="tt" hidden></ol>
     </div>
 
     <div class="lt-next lt-glass is-none" data-ref="next">
       <div class="lt-next-cap lt-cap">${ICON.pin}<span>Prochain arrêt</span></div>
       <div class="lt-next-none">Terminus — aucun arrêt à venir</div>
       <div class="lt-next-head"><div class="lt-next-name" data-ref="stName"></div><div class="lt-next-dist"><span data-ref="stDist"></span><small data-ref="stUnit"></small></div></div>
+      <div class="lt-sched" data-ref="sched" hidden><span class="lt-sched-txt" data-ref="schedTxt"></span><span class="lt-dev" data-ref="dev" data-k="ok"></span></div>
       <div class="lt-aid" data-ref="aid" hidden data-state="idle">
         <div class="aid-ruler">
           <div class="aid-rail"></div><div class="aid-zone"></div>
@@ -269,6 +271,71 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
   const eqCab = bindClass(r('eqCab'), 'on');
   const eqSaloon = bindClass(r('eqSaloon'), 'on');
 
+  // ── timetable ──
+  const schedEl = r('sched');
+  const setSchedTxt = bindText(r('schedTxt'));
+  const devEl = r('dev');
+  const setDevTxt = bindText(devEl);
+  const devK = bindData(devEl, 'k');
+  const schedK = bindData(schedEl, 'k');
+  const ttEl = r('tt');
+  let lastTt = '';
+  const mmss = (sec: number) => {
+    const t = Math.max(0, Math.round(Math.abs(sec)));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  };
+  function updateSchedule(sc: HudSchedule | undefined, hasStop: boolean): void {
+    schedEl.hidden = !sc || !hasStop;
+    if (!sc || !hasStop) {
+      ttEl.hidden = true;
+      return;
+    }
+    if (sc.atPlatform) {
+      if (sc.departurePermitted && sc.departureIn <= 0) {
+        setSchedTxt(sc.doorsOpen ? 'Départ ! Fermez les portes' : 'Départ !');
+        schedK('go');
+      } else if (sc.exchanging && sc.departureIn <= 0) {
+        setSchedTxt('Échange des voyageurs…');
+        schedK('wait');
+      } else {
+        setSchedTxt(`Départ dans ${mmss(sc.departureIn)} · ${sc.departureClock}`);
+        schedK(sc.departureIn < 10 && !sc.exchanging && sc.doorsOpen ? 'soon' : 'wait');
+      }
+    } else {
+      setSchedTxt(sc.arrivalIn >= 0 ? `Arrivée prévue dans ${mmss(sc.arrivalIn)} · ${sc.arrivalClock}` : `Arrivée prévue à ${sc.arrivalClock}`);
+      schedK('run');
+    }
+    const d = sc.deviation;
+    if (d > 30) {
+      setDevTxt(`+${mmss(d)} retard`);
+      devK('late');
+    } else if (d < -30) {
+      setDevTxt(`${mmss(d)} d’avance`);
+      devK('early');
+    } else {
+      setDevTxt('à l’heure');
+      devK('ok');
+    }
+    const key = sc.upcoming.map((u) => u.name + u.clock).join('|');
+    if (key !== lastTt) {
+      lastTt = key;
+      ttEl.textContent = '';
+      for (const u of sc.upcoming) {
+        const li = document.createElement('li');
+        const n = document.createElement('span');
+        n.textContent = u.name;
+        const c = document.createElement('b');
+        c.textContent = u.clock;
+        li.append(n, c);
+        ttEl.append(li);
+      }
+    }
+    ttEl.hidden = sc.upcoming.length === 0;
+  }
+
+  let layout: HudLayout = 'full';
+  el.dataset.layout = layout;
+
   const setMode = (m: 'drive' | 'ride') => {
     if (m === lastMode) return;
     lastMode = m;
@@ -383,6 +450,7 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
         }
       }
     } else aid.hidden = true;
+    updateSchedule(v.schedule, !!ns);
 
     // warnings
     warn.emergency(t.emergencyApplied);
@@ -465,6 +533,14 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
     setBindings: (b: readonly HelpBinding[]) => help.setBindings(b),
     setVisible(v) {
       el.classList.toggle('is-hidden', !v);
+    },
+    setLayout(l) {
+      if (l === layout) return;
+      layout = l;
+      el.dataset.layout = l;
+    },
+    get layout() {
+      return layout;
     },
     dispose() {
       toasts.clear();

@@ -1,11 +1,22 @@
 /**
  * CAF Urbos (TEC Liège T1) tram model. Public entry: createTramModel(spec, quality, opts).
  * See docs in the module files: body.ts (shell), interior.ts (saloon), cab.ts (driver's cab), running.ts
- * (bogies, pantograph, bellows), rain.ts (windscreen water + wipers).
+ * (bogies, pantograph, bellows), rain.ts (windscreen water + wipers), far.ts + lod.ts (cheap-variant levels of detail).
+ *
+ * Variants:
+ *  - 'full' (player): per-module meshes, cab rig, rain, mirrors, real headlight SpotLights / cab PointLight.
+ *  - 'cheap' (AI trams): `root` is a TramLod (three.js LOD) with two levels, chosen by the renderer from the rendering
+ *    camera's distance to the vehicle axis (default 70 m, ±4 % hysteresis; `opts.farDistance`), before the shadow
+ *    pass. All modules share one Skeleton (bones = module bodies, pantograph links, bellows ends), so:
+ *      mid level = one SkinnedMesh per material for the whole tram (6 draw calls; bellows, pantograph and parked
+ *                  wipers merged into the plastic mesh, dark cab proxy behind the windscreens);
+ *      far level = one SkinnedMesh (1 draw call): low-poly loft with the livery baked into vertex colours and
+ *                  emissive lamps / lit windows driven by the same per-tram lamp uniforms.
+ *    The cheap variant has NO real lights (emissive only): a varying number of lights recompiles every lit material.
  */
-import { type BufferGeometry, Color, Group, Matrix4, PointLight, type Material, Mesh, Object3D, PerspectiveCamera, type Scene, SpotLight, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { Bone, type BufferGeometry, Color, Group, Matrix4, PointLight, type Material, Mesh, Object3D, PerspectiveCamera, type Scene, Skeleton, SkinnedMesh, Sphere, SpotLight, type WebGLRenderer, WebGLRenderTarget } from 'three';
 import type { EnvState, QualitySettings, TramControlState, TramSpec, TramState } from '../../core/contracts.ts';
-import { archArc, buildShell, flipBuckets, layoutModules, makeProfile, type ModuleLayout, type Profile } from './body.ts';
+import { archArc, buildShell, flipBuckets, GAP, layoutModules, makeProfile, type ModuleLayout, type Profile } from './body.ts';
 import { LIV, NOSE } from './livery.ts';
 import { Buckets } from './geom.ts';
 import { LAMP, PANEL } from './lamps.ts';
@@ -23,8 +34,10 @@ import {
 } from './materials.ts';
 import { CabScreens, DISP, displayCanvas, interiorAtlas, type CabReadout } from './textures.ts';
 import { buildInterior } from './interior.ts';
-import { buildCabStatic, buildFront, buildSideMarkers, createCabRig, type CabRig } from './cab.ts';
-import { Bellows, bogieIntoBuckets, buildBogie, buildRoof, Pantograph, type BogieRig } from './running.ts';
+import { buildCabProxy, buildCabStatic, buildFront, buildSideMarkers, createCabRig, type CabRig } from './cab.ts';
+import { Bellows, bellowsSkinGeometry, bogieIntoBuckets, buildBogie, buildRoof, Pantograph, pantographGeometry, type BogieRig } from './running.ts';
+import { boneLayout, buildFarGeometry, farMaterial } from './far.ts';
+import { mergeSkinned, type SkinPart, TramLod } from './lod.ts';
 import { RainScreen } from './rain.ts';
 
 export interface TramModelOptions {
@@ -36,6 +49,11 @@ export interface TramModelOptions {
   nextStops?: string[];
   /** Contact wire height above rail, m. */
   wireHeight?: number;
+  /**
+   * Cheap variant: distance (m, from the camera to the vehicle axis) beyond which the far level of detail (one draw
+   * call) replaces the mid level. Default 70; ≤ 0 keeps the mid level. Ignored by the full variant.
+   */
+  farDistance?: number;
   /**
    * Optional: track heading (yaw, same convention as ModulePose.yaw) at arc length s, used to turn the bogies under
    * the bodies in curves. Without it the bogie yaw is estimated from the module poses.
@@ -52,6 +70,11 @@ export interface TramModel {
   renderMirrors?(renderer: WebGLRenderer, scene: Scene): void;
   /** Debug/inspection info. */
   readonly info: { variant: 'full' | 'cheap'; modules: number; meshes: number };
+  /**
+   * Cheap variant only: level-of-detail state, switched automatically by the renderer from the rendering camera
+   * (0 = mid: one skinned mesh per material; 1 = far: one skinned mesh). `force` ≥ 0 pins a level (debug).
+   */
+  readonly lod?: { readonly level: number; readonly distance: number; farDistance: number; force: number };
 }
 
 type MatKey = 'black' | 'silver' | 'glass' | 'screen' | 'plastic' | 'metal' | 'interior' | 'stainless' | 'lamp' | 'display' | 'decal' | 'cabDisplay';
@@ -63,7 +86,12 @@ interface ModuleGeo {
 interface GeoSet {
   profile: Profile;
   layouts: ModuleLayout[];
+  /** full variant: per-module parts (empty for the cheap variant) */
   modules: ModuleGeo[];
+  /** cheap variant: mid level, one skinned geometry per material for the whole tram (bones: far.ts boneLayout) */
+  skinned: [MatKey, BufferGeometry][];
+  /** cheap variant: far level, one skinned geometry */
+  far: BufferGeometry | null;
   users: number;
 }
 const geoCache = new Map<string, GeoSet>();
@@ -89,6 +117,12 @@ function getGeometry(spec: TramSpec, q: QualitySettings, variant: 'full' | 'chea
     if (lay.kind === 'cab') {
       buildFront(profile, lay, B, { cheap, end });
       if (variant === 'full') buildCabStatic(profile, lay, B, { cheap, end });
+      else {
+        // dark cab behind the windscreen + the parked wiper baked into the plastic parts
+        buildCabProxy(profile, lay, B);
+        const rs = new RainScreen(profile, lay, null, sharedMaterials(q).plastic, true);
+        B.get('plastic').add((rs.root.children[0] as Mesh).geometry, null, { color: [0.04, 0.04, 0.04] });
+      }
     }
     buildSideMarkers(profile, lay, B);
     if (variant === 'cheap') for (const b of lay.bogies) bogieIntoBuckets(spec, b.motored, B, lay.flipped ? -b.z : b.z);
@@ -110,7 +144,30 @@ function getGeometry(spec: TramSpec, q: QualitySettings, variant: 'full' | 'chea
     for (const [k, b] of B.map) if (b.idx.length) parts.push([k as MatKey, b.build()]);
     return { parts };
   });
-  g = { profile, layouts, modules, users: 1 };
+  let skinned: [MatKey, BufferGeometry][] = [];
+  let far: BufferGeometry | null = null;
+  let mods = modules;
+  if (variant === 'cheap') {
+    // whole tram per material in one skinned geometry: modules, pantograph links and bellows are bones
+    const bl = boneLayout(layouts.length);
+    const byKey = new Map<MatKey, SkinPart[]>();
+    const push = (k: MatKey, part: SkinPart) => {
+      let l = byKey.get(k);
+      if (!l) byKey.set(k, (l = []));
+      l.push(part);
+    };
+    modules.forEach((m, i) => m.parts.forEach(([k, g2]) => push(k, { geo: g2, bone: i })));
+    const pg = pantographGeometry(true);
+    [pg.base, pg.lower, pg.upper, pg.head].forEach((g2, k) => push('plastic', { geo: g2, bone: bl.panto + k }));
+    const bel = bellowsSkinGeometry(profile, layouts, true, bl.joint);
+    push('plastic', { geo: bel, bone: null });
+    skinned = [...byKey].map(([k, parts]) => [k, mergeSkinned(parts)] as [MatKey, BufferGeometry]);
+    for (const m of modules) for (const [, g2] of m.parts) g2.dispose();
+    bel.dispose();
+    mods = [];
+    far = buildFarGeometry(profile, layouts);
+  }
+  g = { profile, layouts, modules: mods, skinned, far, users: 1 };
   geoCache.set(key, g);
   return g;
 }
@@ -121,12 +178,16 @@ function releaseGeometry(spec: TramSpec, q: QualitySettings, variant: string): v
   if (!g) return;
   if (--g.users > 0) return;
   for (const m of g.modules) for (const [, geo] of m.parts) geo.dispose();
+  for (const [, geo] of g.skinned) geo.dispose();
+  g.far?.dispose();
   geoCache.delete(key);
 }
 
 // ───────── model ─────────
 
 const ROLL_H = 0.55; // roll centre height above the floor-level module origin, m
+/** Default switch distance of the cheap variant to its far level of detail, m (camera to vehicle axis). */
+const FAR_DISTANCE = 70;
 
 /** Heading along the vehicle (distance x from the nose), interpolated between module headings at their centres. */
 function headingAlong(state: TramState, x: number, moduleX: readonly number[]): number {
@@ -204,8 +265,12 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     }
   };
 
-  const root = new Group();
+  const lod = full ? null : new TramLod(opts.farDistance ?? FAR_DISTANCE);
+  const root: Object3D = lod ?? new Group();
   root.name = `tram-${variant}`;
+  /** cheap variant: skeleton bones in boneLayout order (modules, pantograph links, bellows ends) */
+  const bl = boneLayout(layouts.length);
+  const bones: Bone[] = [];
   /** module pose groups (on the track) and, inside, the swaying/leaning car bodies */
   const moduleGroups: Group[] = [];
   const bodyGroups: Group[] = [];
@@ -224,7 +289,13 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     sw.add(body);
     bodyGroups.push(sw);
     bodyMats.push(new Matrix4());
-    for (const [k, bg] of geo.modules[i].parts) {
+    if (!full) {
+      const bone = new Bone();
+      bone.position.y = -FL;
+      sw.add(bone);
+      bones[i] = bone;
+    }
+    for (const [k, bg] of full ? geo.modules[i].parts : []) {
       const mesh = new Mesh(bg, matFor(k));
       mesh.name = k;
       const opaque = k !== 'glass' && k !== 'screen' && k !== 'decal';
@@ -257,13 +328,60 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
   // photos: single-arm pantograph on the first long passenger module, near its rear end
   const pantoModule = layouts.findIndex((l) => l.kind === 'long');
   const pm = pantoModule >= 0 ? pantoModule : 0;
-  const panto = new Pantograph(profile, S, cheap, opts.wireHeight ?? 5.9);
+  const panto = new Pantograph(profile, S, cheap, opts.wireHeight ?? 5.9, !full);
   panto.root.position.set(0, -FL, layouts[pm].L / 2 - 1.55);
   bodyGroups[pm].add(panto.root);
-  meshes += 4;
-  const bellows = new Bellows(profile, layouts, S.plastic, cheap);
-  root.add(bellows.mesh);
-  meshes++;
+  const bellows = full ? new Bellows(profile, layouts, S.plastic, cheap) : null;
+  if (bellows) {
+    root.add(bellows.mesh);
+    meshes += 5;
+  }
+
+  // ── cheap variant: skinned mid level (one mesh per material) + far level (one mesh), switched by TramLod ──
+  let skeleton: Skeleton | null = null;
+  let farMat: Material | null = null;
+  /** root-local bounding sphere shared by the skinned meshes (bind-pose bounds are meaningless) */
+  const sphere = new Sphere();
+  if (lod) {
+    panto.bones.forEach((b, k) => (bones[bl.panto + k] = b));
+    for (let j = 0; j < layouts.length - 1; j++) {
+      const a = new Bone(), b = new Bone();
+      a.position.set(0, -FL, layouts[j].L / 2 - GAP);
+      b.position.set(0, -FL, -layouts[j + 1].L / 2 + GAP);
+      bodyGroups[j].add(a);
+      bodyGroups[j + 1].add(b);
+      bones[bl.joint(j, 0)] = a;
+      bones[bl.joint(j, 1)] = b;
+    }
+    skeleton = new Skeleton(bones, bones.map(() => new Matrix4()));
+    const ident = new Matrix4();
+    const depthSk = liveryDepthMaterial(true);
+    const mid = new Group();
+    mid.name = 'lod-mid';
+    for (const [k, bg] of geo.skinned) {
+      const mesh = new SkinnedMesh(bg, matFor(k));
+      mesh.name = k;
+      mesh.bind(skeleton, ident);
+      mesh.boundingSphere = sphere;
+      const opaque = k !== 'glass' && k !== 'screen' && k !== 'decal';
+      mesh.castShadow = quality.shadows && opaque && k !== 'lamp' && k !== 'display';
+      mesh.receiveShadow = quality.shadows && opaque;
+      if (k === 'glass') mesh.renderOrder = 2;
+      if (k === 'black' || k === 'interior') mesh.customDepthMaterial = depthSk;
+      mid.add(mesh);
+      meshes++;
+    }
+    farMat = farMaterial(U);
+    const farMesh = new SkinnedMesh(geo.far ?? undefined, farMat);
+    farMesh.name = 'lod-far';
+    farMesh.bind(skeleton, ident);
+    farMesh.boundingSphere = sphere;
+    farMesh.castShadow = quality.shadows;
+    farMesh.receiveShadow = quality.shadows;
+    meshes++;
+    lod.addLevel(mid, 0);
+    lod.addLevel(farMesh, Math.max(1, lod.farDistance));
+  }
 
   // cab rig (moving parts: master controller, wipers, displays) — full variant: front cab is the driver's.
   let cab: CabRig | null = null;
@@ -286,22 +404,19 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
       bodyGroups[0].add(rain.root);
       meshes += rain.meshes;
     }
-    // rear cab wiper (parked, not animated)
-    const rainRear = new RainScreen(profile, lay0, null, S.plastic, true);
-    rainRear.root.position.y = -FL;
-    rainRear.root.rotation.y = Math.PI;
-    bodyGroups[layouts.length - 1].add(rainRear.root);
-    if (!full) {
-      const rf = new RainScreen(profile, lay0, null, S.plastic, true);
-      rf.root.position.y = -FL;
-      bodyGroups[0].add(rf.root);
-      meshes += rf.meshes;
+    // rear cab wiper (parked, not animated); the cheap variant has both wipers baked into its plastic mesh
+    if (full) {
+      const rainRear = new RainScreen(profile, lay0, null, S.plastic, true);
+      rainRear.root.position.y = -FL;
+      rainRear.root.rotation.y = Math.PI;
+      bodyGroups[layouts.length - 1].add(rainRear.root);
+      meshes += rainRear.meshes;
     }
-    meshes += rainRear.meshes;
   }
 
-  // headlight spot lights (leading end only) within the dynamic light budget
-  const nSpots = Math.max(0, Math.min(2, quality.maxDynamicLights - 1));
+  // headlight spot lights (leading end only) within the dynamic light budget — player tram only: AI trams come and go
+  // from view, and a changing number of lights in the scene recompiles every lit material (cheap = emissive only)
+  const nSpots = full ? Math.max(0, Math.min(2, quality.maxDynamicLights - 1)) : 0;
   const spots: SpotLight[] = [];
   for (let k = 0; k < nSpots; k++) {
     const s = new SpotLight(0xfff4e6, 0, 70, 0.42, 0.55, 1.6);
@@ -325,7 +440,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
       g.add(s.target);
     });
   };
-  placeSpots(0);
+  if (nSpots) placeSpots(0);
 
   // cab ceiling light (real light only when the budget is generous)
   let cabLamp: PointLight | null = null;
@@ -395,7 +510,14 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
       b.updateMatrix();
       bodyMats[i].multiplyMatrices(g.matrix, b.matrix);
     }
-    bellows.update(bodyMats);
+    bellows?.update(bodyMats);
+    if (lod && n > 0) {
+      const a = state.modules[0].pos, b = state.modules[n - 1].pos;
+      lod.axisA.set(a[0], a[1], a[2]);
+      lod.axisB.set(b[0], b[1], b[2]);
+      sphere.center.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 1.8, (a[2] + b[2]) / 2);
+      sphere.radius = lod.axisA.distanceTo(lod.axisB) / 2 + layouts[0].L / 2 + 3;
+    }
     // bogie yaw relative to the body: track heading at the bogie minus the module heading
     for (let k = 0; k < bogies.length; k++) {
       const bi = bogieInfo[k];
@@ -506,7 +628,9 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     if (M.cabDisplay) M.cabDisplay.color.setScalar(night ? 0.7 : 1.25);
     applyWetness(S, M, env.wetness);
     U.uRain.value = env.rain;
-    const sky = night ? 0.03 : 0.35;
+    // drops refract the sky: follow the daylight continuously (a fixed day value lit them like frost at dusk in rain)
+    const dl = Math.min(1, Math.max(0, (env.daylight - 0.03) / 0.6));
+    const sky = 0.03 + 0.32 * dl * dl * (3 - 2 * dl);
     U.uDropTint.value.setRGB(sky, sky * 1.02, sky * 1.08);
 
     // cab & rain
@@ -571,7 +695,9 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     wipeTex.dispose();
     screens?.tex.dispose();
     for (const r of mirrorRT) r.dispose();
-    bellows.dispose();
+    bellows?.dispose();
+    skeleton?.dispose();
+    farMat?.dispose();
     cab?.dispose();
     rain?.dispose();
     releaseGeometry(spec, quality, variant);
@@ -584,6 +710,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     dispose,
     renderMirrors: full ? renderMirrors : undefined,
     info: { variant, modules: layouts.length, meshes },
+    lod: lod ?? undefined,
   };
 }
 

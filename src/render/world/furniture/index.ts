@@ -18,7 +18,7 @@ import { Builder } from './geom.ts';
 import { createLighting, type Lamp } from './lights.ts';
 import { createFlagMaterial, createGlassMaterial, createMainMaterial, createUniforms } from './materials.ts';
 import * as M from './models.ts';
-import { buildSpatial, hash2, orient, planLamps, yawToward, type Placed } from './placement.ts';
+import { buildSpatial, handModelledStatueFilter, hash2, orient, planLamps, yawToward, type Placed } from './placement.ts';
 import { createSignalView } from './signals.ts';
 import { finishedGround } from '../../../world/surface.ts';
 
@@ -132,8 +132,9 @@ const factory: WorldPartFactory = (build: WorldBuildContext): WorldPart => {
   const counts: Record<string, number> = {};
   let skippedPlatform = 0;
   let dropped = 0;
+  const handModelled = handModelledStatueFilter(world); // drawn by the landmarks part
   for (const f of world.furniture) {
-    if (SKIP.has(f.kind)) continue;
+    if (SKIP.has(f.kind) || handModelled(f)) continue;
     const s = sp.resolve(f.pos[0], f.pos[2], f.kind !== 'statue' && f.kind !== 'fountain');
     if (!s) {
       if (sp.platforms.at(f.pos[0], f.pos[2])) skippedPlatform++;

@@ -13,6 +13,7 @@ import {
   TubeGeometry,
   ExtrudeGeometry,
   Shape,
+  ShapeGeometry,
   CylinderGeometry,
   Group,
   type Material,
@@ -126,6 +127,28 @@ export function buildSideMarkers(p: Profile, lay: ModuleLayout, B: Buckets): voi
   const zs = lay.kind === 'cab' ? [lay.z1 - 0.35] : [lay.z0 + 0.3, lay.z1 - 0.3];
   for (const z of zs)
     for (const s of [-1, 1]) B.get('lamp').add(new BoxGeometry(0.01, 0.035, 0.09), mat(s * (r.x + 0.003), y, z), { color: 0x5a3a10, extra: [0, 0, LAMP.sideInd(s > 0 ? 1 : 0), 0] });
+}
+
+/**
+ * Cheap variant: opaque cab bulkhead (dark on the cab side, full cross-section up to the roof) and a desk block, so
+ * the lit saloon ceiling does not show through the windscreen as a white "lamp" (most visible at the rear end).
+ */
+export function buildCabProxy(p: Profile, lay: ModuleLayout, B: Buckets): void {
+  const lv = p.lv;
+  const I = B.get('interior');
+  const cab = [0, 0, 1, 0] as const;
+  const ins = 0.07;
+  const half: [number, number][] = [];
+  for (const r of p.rows) if (r.y >= lv.FL - 1e-3) half.push([Math.max(0, r.x - r.nx * ins), r.y - r.ny * ins]);
+  const sh = new Shape();
+  sh.moveTo(half[0][0], half[0][1]);
+  for (const q of half.slice(1)) sh.lineTo(q[0], q[1]);
+  for (let i = half.length - 1; i >= 0; i--) if (half[i][0] > 1e-3) sh.lineTo(-half[i][0], half[i][1]);
+  // ShapeGeometry faces +z; turned to face the nose (−z)
+  I.add(new ShapeGeometry(sh), mat(0, 0, lay.bulkhead, 0, Math.PI), { color: 0x2c2e32, extra: cab });
+  const eye = cabEyePoint(p, lay);
+  I.add(new BoxGeometry(2.1, 0.5, 0.75), mat(0, lv.FL + CAB_RISE + 0.55, eye.z - 0.55), { color: DESK, extra: cab });
+  I.add(new BoxGeometry(2.2, 0.03, lay.bulkhead - (eye.z - 1.2)), mat(0, lv.FL + CAB_RISE, (lay.bulkhead + eye.z - 1.2) / 2), { color: 0x26272a, extra: cab });
 }
 
 // ───────────────────────── static cab interior ─────────────────────────
@@ -404,6 +427,9 @@ export function buildCabStatic(p: Profile, lay: ModuleLayout, B: Buckets, o: Cab
     // door leaf
     const dz = zBulk + 0.005;
     I.add(new BoxGeometry(doorX1 - doorX0 - 0.02, 0.95, 0.035), mat((doorX0 + doorX1) / 2, cf + 0.475 - CAB_RISE * 0.5, dz), { color: 0xdcdcd8 });
+    // cab face of the door leaf: dark and lit by the cab zone (the white saloon-lit leaf glowed through the rear
+    // windscreen like a white lamp at the trailing end)
+    I.add(new PlaneGeometry(doorX1 - doorX0 - 0.02, 0.95), mat((doorX0 + doorX1) / 2, cf + 0.475 - CAB_RISE * 0.5, dz - 0.0185, 0, Math.PI), { color: 0x3a3c40, extra: cab });
     const fr = (x0: number, x1: number, y0: number, y1: number) => I.add(new BoxGeometry(x1 - x0, y1 - y0, 0.04), mat((x0 + x1) / 2, (y0 + y1) / 2, dz), { color: 0x3c3e42 });
     const gy0 = lv.FL + 1.08, gy1 = lv.FL + 1.98;
     fr(doorX0 + 0.01, doorX0 + 0.06, gy0, gy1);

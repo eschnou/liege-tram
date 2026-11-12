@@ -281,6 +281,10 @@ float tDist = length(vViewPosition);
     alb = mix(rust, steel, polish);
     metal = mix(0.3, 1.0, polish);
     rough = mix(0.7, 0.3 + 0.12 * streak, polish);
+    // specular anti-aliasing: the 70 mm rail head is a few pixels wide beyond ~15 m and sub-pixel beyond ~60 m; a
+    // mirror-like head there sparkles and flickers as the tram moves (sun glints that used to flare in the bloom).
+    // Widen the lobe with distance so the head reads as a calm satin band.
+    rough = max(rough, mix(0.34, 0.62, smoothstep(6.0, 45.0, tDist)));
     alb = mix(alb, vec3(0.028, 0.024, 0.02), dirt);
     rough = mix(rough, 0.95, dirt);
     metal = mix(metal, 0.0, dirt);
@@ -416,7 +420,13 @@ export function createTrackMaterial(u: TrackUniforms, opts: { bump: boolean; tag
       .replace('#include <common>', `#include <common>\n${opts.bump ? '' : '#define TRACK_NO_BUMP\n'}${opts.split ? '#define TRACK_SPLIT\n' : ''}uniform float uTWet;\n${FRAG_PARS}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${FRAG_SURFACE}`)
       .replace('#include <normal_fragment_maps>', `${FRAG_NORMAL}\n#include <normal_fragment_maps>`)
-      .replace('#include <emissivemap_fragment>', `${FRAG_POSTWET}\n#include <emissivemap_fragment>\ntotalEmissiveRadiance += tEmissive;`);
+      .replace('#include <emissivemap_fragment>', `${FRAG_POSTWET}\n#include <emissivemap_fragment>\ntotalEmissiveRadiance += tEmissive;`)
+      // Rails: cap the specular so that a sun glint on the polished head stays a highlight (≈ 2–3× sunlit white) and
+      // never reaches bloom / glare levels (flashes reported in play). Night lamps' reflections stay well below the cap.
+      .replace(
+        '#include <lights_fragment_end>',
+        '#include <lights_fragment_end>\nif (tSurf == 10) { reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(1.6)); reflectedLight.indirectSpecular = min(reflectedLight.indirectSpecular, vec3(0.9)); }',
+      );
   };
   m.customProgramCacheKey = () => `track-uber-${opts.bump ? 'b' : 'n'}${opts.split ? 's' : ''}`;
   return m;

@@ -51,7 +51,8 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   const bark = createBarkTexture(lowTier ? 256 : 384);
   own(atlas.texture);
   own(bark);
-  const shared = createVegShared(sky.uniforms, atlas.texture, bark, atlas.size, { shadows: q.shadows });
+  const canvasSamples = ctx.renderer.getContext().getContextAttributes()?.antialias ? 4 : 0;
+  const shared = createVegShared(sky.uniforms, atlas.texture, bark, atlas.size, { shadows: q.shadows, canvasSamples });
   lap('textures', t);
 
   // ───── models ─────
@@ -73,13 +74,12 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     : lowTier
       ? { nearOut: [32, 38], midOut: [90, 100], margin: 5 }
       : { nearOut: [50, 56], midOut: [126, 136], margin: 5 };
-  // Alpha-to-coverage gives the softest foliage edges, but it leaves fractional alpha in the framebuffer: with the
-  // current premultiplied `alpha: true` canvas the page background shows through as sparkles. Opt-in until the
-  // renderer is created with `alpha: false` (or the canvas sits on an opaque background).
-  // On when the renderer has an opaque drawing buffer (the app creates it with `alpha: false`); `?a2c=0|1` overrides.
+  // Alpha-to-coverage (desktop tiers, MSAA scene buffer): soft foliage edges and a pattern-free LOD cross-fade (the
+  // coverage alpha is faded, see materials.ts). The A2C materials keep the destination alpha (`setupCoverageFade`),
+  // so fractional coverage never leaks into the (always `alpha: true` in three r187) drawing buffer. `?a2c=0` disables
+  // it (back to the screen-door dither used on quest / low).
   const a2cParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('a2c') : null;
-  const opaqueCanvas = build.ctx.renderer.getContext().getContextAttributes()?.alpha === false;
-  const a2c = !lowTier && (a2cParam === '1' || (a2cParam !== '0' && opaqueCanvas));
+  const a2c = !lowTier && a2cParam !== '0';
   const shadows = q.shadows;
 
   // ───── near: one InstancedMesh per archetype × variant ─────

@@ -262,7 +262,7 @@ export function nosePoint(_p: Profile, r: Row, theta: number, noseZ0: number, ou
 }
 
 /** Horizontal surface distance from the centre line to plan parameter θ. */
-function noseArc(r: Row, theta: number): number {
+export function noseArc(r: Row, theta: number): number {
   const rf = r.rf ?? 0, Rf = r.Rf ?? 1, phiT = r.phiT ?? 0;
   const tau = clamp(1 - theta / (Math.PI / 2), 0, 1);
   if (tau <= TAU_B) return (Rf * phiT * tau) / TAU_B;

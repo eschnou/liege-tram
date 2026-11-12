@@ -4,6 +4,7 @@
  * (a single deformable world-space mesh following the relative pose of neighbouring modules).
  */
 import {
+  Bone,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
@@ -17,6 +18,7 @@ import {
   MeshStandardMaterial,
   type Matrix4,
   TorusGeometry,
+  Uint16BufferAttribute,
   Vector2,
   Vector3,
 } from 'three';
@@ -226,7 +228,7 @@ export function buildRoof(p: Profile, lay: ModuleLayout, B: Buckets, o: RoofOpts
 let pantoGeo: { base: BufferGeometry; lower: BufferGeometry; upper: BufferGeometry; head: BufferGeometry; cheap: boolean } | null = null;
 const L1 = 1.72, L2 = 1.78;
 
-function pantographGeometry(cheap: boolean) {
+export function pantographGeometry(cheap: boolean): { base: BufferGeometry; lower: BufferGeometry; upper: BufferGeometry; head: BufferGeometry; cheap: boolean } {
   if (pantoGeo && pantoGeo.cheap === cheap) return pantoGeo;
   const seg = cheap ? 6 : 10;
   const tube = (b: Bucket, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, r: number, col = 0x9a9ea2) => {
@@ -288,16 +290,26 @@ export class Pantograph {
   private zb = -0.75;
   private yFold: number;
   private yWire: number;
-  constructor(p: Profile, S: SharedMaterials, cheap: boolean, wireHeight: number) {
+  /** With `bones`: no meshes, one Bone per part (base, lower arm, upper arm, head) for a skinned tram mesh. */
+  readonly bones: Bone[] = [];
+  constructor(p: Profile, S: SharedMaterials, cheap: boolean, wireHeight: number, bones = false) {
     const g = pantographGeometry(cheap);
     const roofY = p.lv.roof;
-    const base = new Mesh(g.base, S.metal);
+    const base = bones ? new Bone() : new Mesh(g.base, S.metal);
     base.position.y = roofY - 0.02;
     this.root.add(base);
     this.yb = roofY + 0.33;
-    this.lower.add(new Mesh(g.lower, S.metal));
-    this.upper.add(new Mesh(g.upper, S.metal));
-    this.head.add(new Mesh(g.head, S.metal));
+    if (bones) {
+      const bl = new Bone(), bu = new Bone(), bh = new Bone();
+      this.lower.add(bl);
+      this.upper.add(bu);
+      this.head.add(bh);
+      this.bones.push(base as Bone, bl, bu, bh);
+    } else {
+      this.lower.add(new Mesh(g.lower, S.metal));
+      this.upper.add(new Mesh(g.upper, S.metal));
+      this.head.add(new Mesh(g.head, S.metal));
+    }
     this.root.add(this.lower, this.upper, this.head);
     this.yFold = roofY + 0.5;
     this.yWire = wireHeight - 0.13;
@@ -324,6 +336,76 @@ export class Pantograph {
 
 // ───────────────────────── bellows ─────────────────────────
 
+/** Bellows cross-section: outer ring (shell profile inset) then the inner gangway octagon; [x, y, nx, ny, side]. */
+function bellowsRing(p: Profile, cheap: boolean): { pts: number[][]; nOuter: number } {
+  const lv = p.lv;
+  const FL = lv.FL;
+  const outer: [number, number, number, number][] = [];
+  const rows = p.endRows.filter((_, i) => i % (cheap ? 2 : 1) === 0 || i === p.endRows.length - 1);
+  const ins = 0.05;
+  for (const r of rows) outer.push([r.x - r.nx * ins, r.y - r.ny * ins, r.nx, r.ny]);
+  const outerFull = [...[...outer].reverse().map(([x, y, nx, ny]) => [-x, y, -nx, ny] as [number, number, number, number]), ...outer.slice(1)];
+  const oct = gangwayShape(lv);
+  const inner: [number, number, number, number][] = [];
+  for (let k = 0; k <= oct.length; k++) {
+    const a = oct[k % oct.length], b = oct[(k + 1) % oct.length];
+    const steps = 2;
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+      const len = Math.hypot(x, y - (FL + 1.0)) || 1;
+      inner.push([x, y, -x / len, -(y - (FL + 1.0)) / len]);
+    }
+  }
+  inner.push(inner[0]);
+  return { pts: [...outerFull.map((q) => [...q, 1]), ...inner.map((q) => [...q, -1])], nOuter: outerFull.length };
+}
+
+/**
+ * Static skinned version of the bellows (cheap variant): every ring vertex is bound to the end bones of the two
+ * neighbouring modules with weights (1 − t, t) — linear blend skinning reproduces Bellows.update() on the GPU.
+ * Positions are in the end-bone frames (bone at (0, −FL, zEnd) in the module's body group): (x, y above rail, 0).
+ */
+export function bellowsSkinGeometry(p: Profile, lays: ModuleLayout[], cheap: boolean, bone: (joint: number, side: 0 | 1) => number): BufferGeometry {
+  const FL = p.lv.FL;
+  const { pts, nOuter } = bellowsRing(p, cheap);
+  const P = pts.length, R = cheap ? 5 : 11, J = lays.length - 1;
+  const nv = J * R * P;
+  const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
+  const si = new Uint16Array(nv * 4), sw = new Float32Array(nv * 4);
+  const idx: number[] = [];
+  for (let j = 0; j < J; j++)
+    for (let r = 0; r < R; r++)
+      for (let k = 0; k < P; k++) {
+        const v = (j * R + r) * P + k;
+        const [x, y, nx, ny, side] = pts[k];
+        const t = r / (R - 1);
+        const rib = r % 2 === 1 ? -0.028 * side : 0;
+        pos.set([x + nx * rib, y + ny * rib, 0], v * 3);
+        nrm.set([nx, ny, 0], v * 3);
+        const ribC = r % 2 === 1 ? 0.55 : 1.0;
+        const inner = k >= nOuter;
+        const floor = inner && pts[k][1] < FL + 0.01 && (k + 1 < P ? pts[k + 1][1] < FL + 0.01 : false);
+        const c = floor ? 0.32 : inner ? 0.09 * ribC : 0.06 * ribC;
+        col.set([c, c, c], v * 3);
+        si.set([bone(j, 0), bone(j, 1), 0, 0], v * 4);
+        sw.set([1 - t, t, 0, 0], v * 4);
+        if (r < R - 1 && k < P - 1 && k !== nOuter - 1) {
+          const a = v, b = v + 1, cc = v + P + 1, d = v + P;
+          if (inner) idx.push(a, d, cc, a, cc, b);
+          else idx.push(a, b, cc, a, cc, d);
+        }
+      }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(pos, 3));
+  g.setAttribute('normal', new BufferAttribute(nrm, 3));
+  g.setAttribute('color', new BufferAttribute(col, 3));
+  g.setAttribute('skinIndex', new Uint16BufferAttribute(si, 4));
+  g.setAttribute('skinWeight', new BufferAttribute(sw, 4));
+  g.setIndex(idx);
+  return g;
+}
+
 /** All articulation bellows of one tram in a single deformable mesh (root/world frame). */
 export class Bellows {
   readonly mesh: Mesh;
@@ -338,29 +420,9 @@ export class Bellows {
   constructor(p: Profile, lays: ModuleLayout[], _plastic: Material, cheap: boolean) {
     const lv = p.lv;
     const FL = lv.FL;
-    // outer ring: shell profile inset; inner ring: gangway octagon
-    const outer: [number, number, number, number][] = [];
-    const rows = p.endRows.filter((_, i) => i % (cheap ? 2 : 1) === 0 || i === p.endRows.length - 1);
-    const ins = 0.05;
-    for (const r of rows) outer.push([r.x - r.nx * ins, r.y - r.ny * ins, r.nx, r.ny]);
-    const outerFull = [...[...outer].reverse().map(([x, y, nx, ny]) => [-x, y, -nx, ny] as [number, number, number, number]), ...outer.slice(1)];
-    const oct = gangwayShape(lv);
-    const inner: [number, number, number, number][] = [];
-    for (let k = 0; k <= oct.length; k++) {
-      const a = oct[k % oct.length], b = oct[(k + 1) % oct.length];
-      const steps = 2;
-      for (let s = 0; s < steps; s++) {
-        const t = s / steps;
-        const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
-        const len = Math.hypot(x, y - (FL + 1.0)) || 1;
-        inner.push([x, y, -x / len, -(y - (FL + 1.0)) / len]);
-      }
-    }
-    inner.push(inner[0]);
-    const pts = [...outerFull.map((q) => [...q, 1]), ...inner.map((q) => [...q, -1])];
+    const { pts, nOuter } = bellowsRing(p, cheap);
     this.P = pts.length;
     this.rings = cheap ? 5 : 11;
-    const nOuter = outerFull.length;
     for (let i = 0; i < lays.length - 1; i++) this.joints.push({ a: i, b: i + 1, zA: lays[i].L / 2 - GAP, zB: -lays[i + 1].L / 2 + GAP });
     this.localA = new Float32Array(this.P * 5);
     pts.forEach((q, k) => this.localA.set([q[0], q[1] - FL, q[2], q[3], q[4]], k * 5));

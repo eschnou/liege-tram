@@ -1,0 +1,66 @@
+/* Liège Tram Simulator wordmark (see brand.ts). Everything in em: scale with font-size on a parent. */
+.brand-wordmark {
+  --brand-red: #e2232f;
+  --brand-gold: #f2b84b;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  color: #fff;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Inter, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  line-height: 1;
+  text-shadow: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.brand-text { display: grid; justify-items: start; }
+.brand-city {
+  font-size: 0.34em;
+  font-weight: 700;
+  letter-spacing: 0.62em;
+  text-transform: uppercase;
+  color: var(--brand-gold);
+  margin: 0 0 0.35em 0.12em;
+}
+.brand-name {
+  display: flex;
+  align-items: baseline;
+  gap: 0.22em;
+  font-size: 1em;
+  font-weight: 850;
+  font-style: italic;
+  letter-spacing: -0.035em;
+  text-transform: uppercase;
+  transform: skewX(-4deg);
+}
+.brand-sim { font-weight: 300; letter-spacing: 0.02em; color: rgba(255, 255, 255, 0.86); }
+.brand-rails { width: 100%; height: 0.17em; margin-top: 0.12em; overflow: visible; }
+.brand-rails path { stroke: var(--brand-red); stroke-width: 2.4; fill: none; vector-effect: non-scaling-stroke; }
+.brand-rails .brand-sleepers path { stroke: rgba(255, 255, 255, 0.35); stroke-width: 1; }
+.brand-sub {
+  margin-top: 0.7em;
+  font-size: 0.24em;
+  font-weight: 550;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.72);
+}
+.brand-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  border-radius: 0.24em;
+  background: linear-gradient(160deg, #ef3b45, #b51b25);
+  color: #fff;
+  font-size: 0.62em;
+  font-weight: 850;
+  font-style: normal;
+  letter-spacing: -0.02em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 0.15em 0.5em rgba(180, 20, 30, 0.35);
+}
+.brand-badge { font-size: 0.5em; width: 1.9em; height: 1.9em; border-radius: 0.38em; align-self: center; }
+.brand-xl { font-size: clamp(2.6rem, 7.4vw, 6.2rem); }
+.brand-lg { font-size: 3.2em; }
+.brand-md { font-size: 2.2em; }
+.brand-sm { font-size: 1.4em; }
+.brand-sm .brand-sub, .brand-md .brand-sub { font-size: 0.3em; letter-spacing: 0.04em; }

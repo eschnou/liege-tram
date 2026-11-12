@@ -276,3 +276,65 @@
 .hp-pad { display: inline-flex; align-items: center; height: 1.7em; padding: 0 0.55em; font-size: 0.75em; font-weight: 600; color: #b9c6d4; border: 1px dashed rgba(185, 198, 212, 0.5); border-radius: 99px; white-space: nowrap; }
 .hp-foot { padding: 0.8em 1.5em; border-top: 1px solid var(--hairline); color: var(--ink-dim); font-size: 0.8em; display: flex; gap: 1.5em; flex-wrap: wrap; align-items: center; }
 .hp-foot .hp-pad { margin-right: 0.4em; }
+
+/* ───────── layouts ─────────
+ * minimal (cab): the cab's own displays show speed, line voltage and doors, so only what they cannot show well stays,
+ * at the periphery: next stop + stopping aid (top centre), speed limit and master-controller position (left edge,
+ * mid-height, over the A-pillar), alerts (under the next-stop panel), toasts and clock (top right).
+ * off: only safety alerts. */
+.lt-hud[data-layout='minimal'] .lt-line,
+.lt-hud[data-layout='minimal'] .lt-status,
+.lt-hud[data-layout='minimal'] .lt-hint,
+.lt-hud[data-layout='minimal'] .lt-gauge svg,
+.lt-hud[data-layout='minimal'] .lt-gauge::before,
+.lt-hud[data-layout='minimal'] .lt-gauge-mid,
+.lt-hud[data-layout='minimal'] .lv-rows,
+.lt-hud[data-layout='minimal'] .lv-info .lt-cap,
+.lt-hud[data-layout='minimal'] .lv-end { display: none; }
+.lt-hud[data-layout='minimal'] .lt-line { display: flex; visibility: hidden; }
+.lt-hud[data-layout='minimal'] .lt-bottom,
+.lt-hud[data-layout='minimal'] .lt-centre { display: contents; }
+.lt-hud[data-layout='minimal'] .lt-next { min-width: 20em; padding: 0.5em 1.2em 0.6em; }
+.lt-hud[data-layout='minimal'] .lt-warns { position: absolute; top: 10.6em; left: 50%; transform: translateX(-50%); width: 36em; min-height: 0; }
+.lt-hud[data-layout='minimal'] .lt-gauge {
+  position: absolute; left: 1.6em; top: calc(50% - 9.8em); width: 4.6em; height: 4.6em;
+}
+.lt-hud[data-layout='minimal'] .lt-limit-wrap { position: absolute; inset: 0; bottom: auto; justify-content: center; }
+.lt-hud[data-layout='minimal'] .lt-roundel { width: 3.4em; height: 3.4em; font-size: 1.15em; }
+.lt-hud[data-layout='minimal'] .lt-lever {
+  position: absolute; left: 1.6em; top: calc(50% - 4.4em); width: auto; grid-template-columns: auto; gap: 0.4em;
+  padding: 0.6em 0.5em 0.55em; justify-items: center;
+}
+.lt-hud[data-layout='minimal'] .lv-bar { height: 8.5em; width: 3.2em; }
+.lt-hud[data-layout='minimal'] .lv-info { display: block; text-align: center; }
+.lt-hud[data-layout='minimal'] .lv-state { margin: 0; }
+.lt-hud[data-layout='minimal'] .lv-state b { font-size: 1.15em; }
+.lt-hud[data-layout='minimal'] .lv-state span { font-size: 0.62em; letter-spacing: 0.04em; text-transform: uppercase; max-width: 5.4em; }
+.lt-hud[data-layout='minimal'] .lt-clock { padding: 0.45em 0.9em; }
+.lt-hud[data-layout='minimal'] .lt-time { font-size: 1.45em; }
+.lt-hud[data-layout='minimal'] .lt-fps { display: none; }
+.lt-hud[data-layout='minimal'] .lt-toasts { top: 5.2em; width: 19em; font-size: 0.92em; }
+
+.lt-hud[data-layout='off'] .lt-top,
+.lt-hud[data-layout='off'] .lt-toasts,
+.lt-hud[data-layout='off'] .lt-hint,
+.lt-hud[data-layout='off'] .lt-lever,
+.lt-hud[data-layout='off'] .lt-gauge,
+.lt-hud[data-layout='off'] .lt-status { display: none; }
+.lt-hud[data-layout='off'] .lt-bottom,
+.lt-hud[data-layout='off'] .lt-centre { display: contents; }
+.lt-hud[data-layout='off'] .lt-warns { position: absolute; top: 1.6em; left: 50%; transform: translateX(-50%); width: 36em; min-height: 0; }
+
+/* timetable: next-stop block line, and the strip of the remaining stops (full layout, under the line panel) */
+.lt-sched { display: flex; justify-content: center; align-items: center; gap: 0.7em; font-size: 0.86em; font-weight: 600; color: var(--ink-dim); margin-top: -0.1em; }
+.lt-sched[data-k='go'] .lt-sched-txt { color: var(--ok); font-weight: 750; letter-spacing: 0.02em; }
+.lt-sched[data-k='soon'] .lt-sched-txt { color: var(--warn); }
+.lt-dev { padding: 0.12em 0.55em; border-radius: 99px; font-size: 0.9em; font-weight: 700; border: 1px solid currentColor; }
+.lt-dev[data-k='ok'] { color: var(--ok); }
+.lt-dev[data-k='late'] { color: var(--warn); }
+.lt-dev[data-k='early'] { color: var(--accent); }
+.lt-line { flex-wrap: wrap; }
+.lt-tt { list-style: none; margin: 0.15em 0 0; padding: 0.45em 0 0; width: 100%; border-top: 1px solid var(--hairline); display: grid; gap: 0.2em; font-size: 0.82em; }
+.lt-tt li { display: flex; justify-content: space-between; gap: 1.2em; color: var(--ink-dim); }
+.lt-tt li b { font-weight: 650; color: var(--ink); }
+.lt-hud[data-layout='minimal'] .lt-tt { display: none; }

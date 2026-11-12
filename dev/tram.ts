@@ -1,6 +1,8 @@
 /**
- * Tram model sandbox. URL params: ?q=<tier> &cheap=1 (show only the cheap variant) &curve=1.
- * Hooks on window.tram: preset(name), set({...}), stats(), state, controls, env.
+ * Tram model sandbox. URL params: ?q=<tier> &cheap=1 (show only the cheap variant) &curve=1 &lod=0|1 (force a level
+ * of the cheap variant) &far=<m> (its switch distance).
+ * Hooks on window.tram: preset(name), set({...}), stats(), tramStats() (draw calls / triangles of the tram alone,
+ * main + shadow pass), lod(level|-1), cam(p, t, fov), state, controls, env.
  */
 import {
   AmbientLight,
@@ -195,7 +197,15 @@ function trackYaw(s: number): number {
   trackPoint(-s + 0.05, tmpB);
   return Math.atan2(-(tmpA.x - tmpB.x), -(tmpA.z - tmpB.z));
 }
-const tram: TramModel = createTramModel(spec, quality, { variant: onlyCheap ? 'cheap' : 'full', destination: 'Coronmeuse', fleetNumber: '5103', trackYaw });
+const farParam = params.get('far');
+const tram: TramModel = createTramModel(spec, quality, {
+  variant: onlyCheap ? 'cheap' : 'full',
+  destination: 'Coronmeuse',
+  fleetNumber: '5103',
+  trackYaw,
+  farDistance: farParam !== null ? Number(farParam) : undefined,
+});
+if (tram.lod && params.get('lod') !== null) tram.lod.force = Number(params.get('lod'));
 scene.add(tram.root);
 let other: TramModel | null = null;
 if (params.get('other') === '1') {
@@ -384,6 +394,28 @@ function stats() {
   for (let i = 0; i < 200; i++) tram.update(state, controls, env, 1 / 60);
   return { ...r, updateMs: +((performance.now() - u0) / 200).toFixed(3) };
 }
+/** Draw calls and triangles of the tram alone (scene rendered with and without it, shadow pass included). */
+function tramStats() {
+  const measure = () => {
+    renderer.info.reset();
+    renderer.info.autoReset = false;
+    renderer.render(scene, camera);
+    const r = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+    renderer.info.autoReset = true;
+    return r;
+  };
+  renderer.render(scene, camera); // let the LOD pick its level for this camera
+  const withTram = measure();
+  const vis = tram.root.visible;
+  tram.root.visible = false;
+  const without = measure();
+  tram.root.visible = vis;
+  return { calls: withTram.calls - without.calls, triangles: withTram.triangles - without.triangles, lodLevel: tram.lod?.level, lodDistance: tram.lod ? +tram.lod.distance.toFixed(1) : undefined, shadows: quality.shadows };
+}
+function lod(level: number) {
+  if (tram.lod) tram.lod.force = level;
+  return level;
+}
 /** Free camera: position, target, vertical fov (deg) — used to match reference photographs. */
 function cam(p: [number, number, number], t: [number, number, number], fov = 50, roll = 0) {
   const fwd = new Vector3(t[0] - p[0], t[1] - p[1], t[2] - p[2]).normalize();
@@ -391,7 +423,7 @@ function cam(p: [number, number, number], t: [number, number, number], fov = 50,
   setCam(p, t, fov);
   return 'ok';
 }
-const api = { preset: (n: string) => (presets[n]?.(), n), cam, set, stats, state, controls, env, model: tram, presets: Object.keys(presets) };
+const api = { preset: (n: string) => (presets[n]?.(), n), cam, set, stats, tramStats, lod, state, controls, env, model: tram, presets: Object.keys(presets) };
 (globalThis as Record<string, unknown>).tram = api;
 presets[params.get('view') ?? 'front']?.();
 void BoxGeometry;

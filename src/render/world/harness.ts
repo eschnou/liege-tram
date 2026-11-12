@@ -63,7 +63,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { EnvState, TramState, Vec3, WeatherKind } from '../../core/contracts.ts';
 import { Environment } from '../../core/env/index.ts';
 import { EventBus } from '../../core/events.ts';
-import { createCityLife, type CityLife } from '../../core/life/index.ts';
+import { createCityLife, DEFAULT_MAX_PEDESTRIANS, DEFAULT_MAX_VEHICLES, type CityLife } from '../../core/life/index.ts';
 import { Simulation, type SimTram } from '../../core/sim/index.ts';
 import type { TrackPath } from '../../core/track/index.ts';
 import { createGroundSampler, type GroundModel } from '../../world/ground.ts';
@@ -223,7 +223,7 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   let life: CityLife | undefined;
   if (params.get('life') !== '0') {
     const d = quality.density;
-    life = createCityLife(data, sim, { maxVehicles: Math.round(130 * d), maxPedestrians: Math.round(240 * d) });
+    life = createCityLife(data, sim, { maxVehicles: Math.round(DEFAULT_MAX_VEHICLES * d), maxPedestrians: Math.round(DEFAULT_MAX_PEDESTRIANS * d) });
     // createCityLife's warmup fills the disc around the previous focus (refreshEnv runs before refreshViews):
     // re-populate now that the focus is the teleported player tram
     life.followPlayer();

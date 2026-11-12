@@ -42,6 +42,13 @@ export interface Lighting {
   group: Group;
   update(dt: number, focus: Vector3, camera: RenderContext['camera'], time: number): void;
   readonly lights: PointLight[];
+  /**
+   * The pool of real lights is switched as one block (`visible`), on while the street lights are lit (dusk → dawn),
+   * off by day: an invisible light costs nothing, whereas a visible one at intensity 0 still runs in every lit
+   * fragment. Toggling all of them together keeps exactly two light setups (= two shader variants per material); the
+   * app makes the tram's own lights follow this switch.
+   */
+  readonly poolOn: boolean;
   readonly lampCount: number;
   dispose(): void;
 }
@@ -165,6 +172,13 @@ export function createLighting(ctx: RenderContext, lamps: Lamp[], ground: Ground
   let selT = 1e9;
   let scaleT = 0;
   let live = false;
+  let poolOn = true;
+  let offFor = 0;
+  const setPool = (v: boolean) => {
+    if (v === poolOn) return;
+    poolOn = v;
+    for (const pl of lights) pl.visible = v;
+  };
 
   function select(): void {
     let cnt = 0;
@@ -216,9 +230,20 @@ export function createLighting(ctx: RenderContext, lamps: Lamp[], ground: Ground
     group,
     lights,
     lampCount: n,
+    get poolOn() {
+      return poolOn;
+    },
     update(dt, focus, camera, time) {
       const on = U.uOn.value;
       const active = on > 0.003;
+      // pool switch with a short hold-off so that a lamp fading out does not flip it back and forth
+      if (active) {
+        offFor = 0;
+        setPool(true);
+      } else if (!live) {
+        offFor += dt;
+        if (offFor > 1.5) setPool(false);
+      }
       pools.visible = active;
       glow.visible = active;
       const mist = Math.min(1.4, sky.uniforms.uFogDensity.value * 45 + sky.uniforms.uRain.value * 0.55 + sky.uniforms.uSnow.value * 0.5);

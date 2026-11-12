@@ -5,7 +5,8 @@
  *                0.5 + keep for blossom petals, A = coverage (branches drawn first as depth-only occluders);
  *   branch layer R = baked shade, G = 0, B = 1 for twig cards, A = coverage.
  * The values are premultiplied by coverage (background 0) so mip-mapping stays consistent; the shader divides by A.
- * At runtime a camera-facing quad picks the two nearest azimuths (dithered blend), composites the season's leaves over
+ * At runtime a camera-facing quad blends the two nearest azimuths (alpha-weighted on the MSAA / alpha-to-coverage
+ * tiers, screen-door dithered on quest / low; same for the fade-in from the mid LOD), composites the season's leaves over
  * the bare structure (so autumn thinning and winter branches work at any distance) and is lit with a spherical crown
  * normal through three's standard lighting. One InstancedMesh, 2 triangles per tree.
  */
@@ -15,7 +16,7 @@ import {
 } from 'three';
 import type { TreeSet } from './placement.ts';
 import type { TreeModel } from './treegen.ts';
-import { GLSL_FRAG_COMMON, NPHENO, type VegShared } from './materials.ts';
+import { GLSL_FRAG_COMMON, NPHENO, setupCoverageFade, VEG_LIGHTS_FRAGMENT_BEGIN, type VegShared } from './materials.ts';
 import { PHENOS, ARCHETYPES } from './species.ts';
 
 export const VIEWS = 8;
@@ -247,7 +248,7 @@ vec2 box = uImpBox[mi];
 vec3 centre = impO + vec3(0.0, box.y * sy, 0.0);
 vec3 toCam = cameraPosition - centre;
 float dist = length(uViewPos - impO);
-vFadeIn = smoothstep(uLodIn.x, uLodIn.y, dist);
+vFadeIn = clamp((dist - uLodIn.x) / (uLodIn.y - uLodIn.x), 0.0, 1.0); // linear; shaped in the fragment shader
 // view-aligned quad, world up kept
 vec3 fwd = normalize(toCam);
 vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
@@ -305,43 +306,69 @@ varying float vInstRand;
 varying float vLamp;
 varying vec2 vQ;
 flat varying int vPheno;
+/** One baked view: albedo, shade, leaf flag (out) and alpha (returned). */
+float impSample(vec2 uv, vec2 gdx, vec2 gdy, float boost, vec4 ph, out vec3 alb, out float shade, out float leaf) {
+  vec4 tl = textureGrad(uImpLeaf, uv, gdx, gdy);
+  vec4 tb = textureGrad(uImpBranch, uv, gdx, gdy);
+  vec3 ld = tl.rgb / max(tl.a, 1e-3);
+  vec3 bd = tb.rgb / max(tb.a, 1e-3);
+  tl.a = min(1.0, tl.a * boost);
+  tb.a = min(1.0, tb.a * boost);
+  alb = vec3(0.0);
+  shade = 1.0;
+  leaf = 0.0;
+  bool petal = ld.b >= 0.5;
+  float keep = petal ? (ld.b - 0.5) / 0.49 : ld.b / 0.49;
+  if (tl.a > 0.3 && (petal ? keep < ph.w * 1.1 : keep < ph.x)) {
+    alb = petal ? BLOSSOM(vPheno) * 0.85 : vegLeafColour(vPheno, ld.g, 0.5, vInstRand, 0.6).rgb;
+    shade = ld.r * 1.3;
+    leaf = 1.0;
+    return tl.a;
+  }
+  if (tb.a > 0.3) {
+    alb = mix(BARKA(vPheno), BARKB(vPheno), 0.35);
+    shade = bd.r;
+    return max(tb.a, 0.5) * 1.1;
+  }
+  return 0.0;
+}
+`)
+      .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+#ifdef ALPHA_TO_COVERAGE
+  diffuseColor.a *= impCov;
+  if (diffuseColor.a <= 0.0) discard;
+#endif
 `)
       .replace('#include <map_fragment>', `
-float vegDither = vegBayer(gl_FragCoord.xy);
-if (vegDither < 1.0 - vFadeIn) discard;
-vec2 iuv = vegDither < vImpBlend ? vImpUvB : vImpUvA;
-// gradients from the continuous UV (the dithered A/B choice would make them explode at every switch)
+// gradients from the continuous UV (a per-pixel A/B view choice would make them explode at every switch)
 vec2 gdx = dFdx(vImpUvA), gdy = dFdy(vImpUvA);
-vec4 tl = textureGrad(uImpLeaf, iuv, gdx, gdy);
-vec4 tb = textureGrad(uImpBranch, iuv, gdx, gdy);
 // coverage preservation: mip-averaged alpha of a crown drops towards 0.5; boost it with the mip level
 vec2 tdx = gdx * uImpTexSize, tdy = gdy * uImpTexSize;
 float impLod = max(0.0, 0.5 * log2(max(max(dot(tdx, tdx), dot(tdy, tdy)), 1e-6)));
 float boost = 1.0 + impLod * 0.35;
-vec3 ld = tl.rgb / max(tl.a, 1e-3);
-vec3 bd = tb.rgb / max(tb.a, 1e-3);
-tl.a = min(1.0, tl.a * boost);
-tb.a = min(1.0, tb.a * boost);
 vec4 ph = PHENO(vPheno);
 float impShade = 1.0;
 float vegLeaf = 0.0;
-float alpha = 0.0;
 vec3 alb = vec3(0.0);
-bool petal = ld.b >= 0.5;
-float keep = petal ? (ld.b - 0.5) / 0.49 : ld.b / 0.49;
-bool leafHere = tl.a > 0.3 && (petal ? keep < ph.w * 1.1 : keep < ph.x);
-if (leafHere) {
-  if (petal) alb = BLOSSOM(vPheno) * 0.85;
-  else alb = vegLeafColour(vPheno, ld.g, 0.5, vInstRand, 0.6).rgb;
-  impShade = ld.r * 1.3;
-  alpha = tl.a;
-  vegLeaf = 1.0;
-} else if (tb.a > 0.3) {
-  alb = mix(BARKA(vPheno), BARKB(vPheno), 0.35);
-  impShade = bd.r;
-  alpha = max(tb.a, 0.5) * 1.1;
-}
-float lodA = 0.5 * log2(max(1.0, 1.0));
+#ifdef ALPHA_TO_COVERAGE
+  // MSAA tiers: blend the two nearest baked azimuths continuously (alpha-weighted) and fade in through the coverage
+  // alpha (applied after the alpha test below): no screen-door pattern.
+  float impCov = vegCoverage(clamp(vFadeIn * 2.0, 0.0, 1.0));
+  vec3 albB; float shB, lfB;
+  float aA = impSample(vImpUvA, gdx, gdy, boost, ph, alb, impShade, vegLeaf);
+  float aB = impSample(vImpUvB, gdx, gdy, boost, ph, albB, shB, lfB);
+  float wA = aA * (1.0 - vImpBlend), wB = aB * vImpBlend;
+  float alpha = wA + wB;
+  float wn = 1.0 / max(alpha, 1e-4);
+  alb = (alb * wA + albB * wB) * wn;
+  impShade = (impShade * wA + shB * wB) * wn;
+  vegLeaf = (vegLeaf * wA + lfB * wB) * wn;
+#else
+  // no MSAA (quest / low): screen-door dither for the fade-in and the azimuth blend
+  float vegDither = vegBayer(gl_FragCoord.xy);
+  if (vegDither < 1.0 - smoothstep(0.0, 1.0, vFadeIn)) discard;
+  float alpha = impSample(vegDither < vImpBlend ? vImpUvB : vImpUvA, gdx, gdy, boost, ph, alb, impShade, vegLeaf);
+#endif
 // the baked shade is ambient occlusion × leaf luminance: apply it once, through the lighting (vAo)
 diffuseColor.rgb = alb * (0.85 + 0.25 * impShade);
 diffuseColor.a = alpha;
@@ -361,6 +388,7 @@ vec3 nonPerturbedNormal = normal;
         '#include <aomap_fragment>',
         `reflectedLight.indirectDiffuse *= vAo;\nreflectedLight.indirectSpecular *= vAo * 0.12;\nreflectedLight.directSpecular *= 0.12;\nreflectedLight.directDiffuse *= mix(1.0, vAo, 0.5);`,
       )
+      .replace('#include <lights_fragment_begin>', VEG_LIGHTS_FRAGMENT_BEGIN)
       .replace('#include <opaque_fragment>', `
 {
   vec3 Vw = normalize(vWPos - cameraPosition);
@@ -375,6 +403,7 @@ vec3 nonPerturbedNormal = normal;
 #include <opaque_fragment>`);
   };
   material.customProgramCacheKey = () => 'veg-impostor';
+  if (o.alphaToCoverage) setupCoverageFade(material, shared);
 
   const phenoCount = Math.min(NPHENO, PHENOS.length);
   void phenoCount;

@@ -4,17 +4,23 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="Simulateur de conduite du tram de Liège, ligne T1 : Gare des Guillemins → Place Saint-Lambert." />
-    <title>Tram de Liège — Simulateur</title>
+    <meta name="theme-color" content="#08090b" />
+    <meta name="description" content="Liège Tram Simulator — conduisez le tram de Liège, ligne T1, de la Gare des Guillemins à la Place Saint-Lambert, à travers une ville vivante, de jour comme de nuit et par tous les temps." />
+    <meta property="og:title" content="Liège Tram Simulator" />
+    <meta property="og:description" content="Conduisez la ligne T1 du tram de Liège dans votre navigateur." />
+    <meta property="og:image" content="/landing/avroy-1920.jpg" />
+    <title>Liège Tram Simulator</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #0b0d10; color: #e8e8e8; font-family: system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+      html, body { margin: 0; height: 100%; background: #08090b; color: #e8e8e8; font-family: system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
       #app { position: fixed; inset: 0; }
+      #app:empty { display: none; }
       noscript { display: grid; place-items: center; height: 100%; }
     </style>
   </head>
   <body>
+    <div id="landing"></div>
     <div id="app"></div>
-    <noscript>Ce simulateur nécessite JavaScript et WebGL 2.</noscript>
-    <script type="module" src="/src/app/main.ts"></script>
+    <noscript>Liège Tram Simulator nécessite JavaScript et WebGL 2.</noscript>
+    <script type="module" src="/src/landing/main.ts"></script>
   </body>
 </html>

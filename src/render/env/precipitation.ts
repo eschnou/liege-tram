@@ -94,13 +94,18 @@ varying float vAlpha;
 varying vec2 vQuad;
 varying vec3 vLight;
 void main() {
-  float across = 1.0 - vQuad.x * vQuad.x;
+  // With MSAA a pixel partly covered by a sub-pixel streak is shaded at the pixel centre, OUTSIDE the quad: the varyings
+  // are extrapolated there. Unclamped, two negative factors made alpha > 1, NormalBlending then multiplied the
+  // background by (1 - a) < 0 and overlapping streaks blew it up to ±1e8 / Inf / NaN, which the bloom spread over the
+  // whole frame (black frames in the rain at night). Clamp the quad coordinates and the alpha.
+  vec2 q = clamp(vQuad, vec2(-1.0, 0.0), vec2(1.0));
+  float across = 1.0 - q.x * q.x;
 #ifdef SNOW
-  float along = 1.0 - pow(abs(vQuad.y * 2.0 - 1.0), 2.0);
+  float along = 1.0 - pow(abs(q.y * 2.0 - 1.0), 2.0);
 #else
-  float along = sin(vQuad.y * 3.14159);
+  float along = sin(q.y * 3.14159);
 #endif
-  float a = vAlpha * across * along * uOpacity;
+  float a = clamp(vAlpha * across * along * uOpacity, 0.0, 1.0);
   if (a < 0.002) discard;
   gl_FragColor = vec4(vLight, a);
   #include <tonemapping_fragment>

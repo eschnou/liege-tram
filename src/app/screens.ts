@@ -4,6 +4,7 @@
  */
 import type { ScoreState } from '../core/line/line-service.ts';
 import './app.css';
+import { wordmarkHTML } from '../brand/brand.ts';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -34,7 +35,7 @@ export function createLoadingScreen(parent: HTMLElement): LoadingScreen {
   const root = el('div', 'app-loading lt-ui');
   root.innerHTML = `
     <div class="ld-card">
-      <div class="ld-head"><div class="mn-badge">T1</div><div><h1>Tram de Liège</h1><p>Gare des Guillemins → Place Saint-Lambert</p></div></div>
+      <div class="ld-head">${wordmarkHTML({ size: 'md', badge: true })}</div>
       <div class="ld-bar"><div class="ld-fill"></div></div>
       <div class="ld-row"><span class="ld-stage"></span><span class="ld-pct">0 %</span></div>
       <div class="ld-detail"></div>

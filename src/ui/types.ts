@@ -16,7 +16,36 @@ export interface HudView {
   clock: string;
   mode: 'drive' | 'ride';
   fps?: number;
+  /** Timetable (all times in seconds; clocks preformatted "HH:MM"). Absent = no timetable shown. */
+  schedule?: HudSchedule;
 }
+
+export interface HudSchedule {
+  /** Seconds until the scheduled arrival at the next stop (negative = overdue), and its clock time. */
+  arrivalIn: number;
+  arrivalClock: string;
+  /** Schedule deviation, seconds, positive = late. */
+  deviation: number;
+  /** Standing at a platform: seconds until the scheduled departure (negative = overdue), its clock time. */
+  atPlatform: boolean;
+  departureIn: number;
+  departureClock: string;
+  /** Leaving is allowed now (exchange over, minimum dwell and timetable satisfied). */
+  departurePermitted: boolean;
+  /** Passengers still boarding / alighting. */
+  exchanging: boolean;
+  /** Doors are still open / released. */
+  doorsOpen: boolean;
+  /** Remaining stops after the next one (full layout strip), at most a few. */
+  upcoming: { name: string; clock: string }[];
+}
+
+/**
+ * HUD layouts: 'full' (external cameras), 'minimal' (in the cab: peripheral — next stop and stopping aid, speed limit,
+ * master-controller position, alerts, toasts, clock; the cab's own displays show speed, voltage and doors), 'off'
+ * (only safety alerts).
+ */
+export type HudLayout = 'full' | 'minimal' | 'off';
 
 /** One help row. Structurally identical to `BindingInfo` from src/input, so it can be passed straight in. */
 export interface HelpBinding {
@@ -35,6 +64,8 @@ export interface Hud {
   setBindings(b: readonly HelpBinding[]): void;
   /** Hides/shows the whole HUD (photo mode, Tab). The help overlay is independent. */
   setVisible(visible: boolean): void;
+  setLayout(layout: HudLayout): void;
+  readonly layout: HudLayout;
   dispose(): void;
 }
 
@@ -59,6 +90,8 @@ export interface MenuSettings {
   /** 0..1 */
   volume: number;
   assists: MenuAssists;
+  /** Glow of light sources at night (bloom + glare): 0 off … 1 normal … 1.5 strong. Never by day. */
+  bloom: number;
 }
 
 export type MenuScreen = 'title' | 'pause';
@@ -68,12 +101,16 @@ export interface MenuCallbacks {
   onStart(settings: MenuSettings): void;
   /** Pause screen: "Reprendre". */
   onResume(): void;
-  /** "Recommencer à la gare". */
+  /** "Recommencer à <arrêt>" (the stop picked in the "Départ" list). */
   onRestart(): void;
+  /** A stop was picked in the "Départ" list (index into the list given to `setStops`). */
+  onStartStop?(index: number): void;
   /** Fired live for every change (the app applies it immediately). */
   onChange(settings: MenuSettings, changed: keyof MenuSettings): void;
   /** "Mode VR" button. */
   onVR?(): void;
+  /** Pause screen: "Quitter" (back to the landing page). */
+  onQuit?(): void;
 }
 
 export interface Menu {
@@ -84,6 +121,8 @@ export interface Menu {
   getSettings(): MenuSettings;
   /** Update the displayed values without firing callbacks. */
   setSettings(s: Partial<MenuSettings>): void;
+  /** Stops offered in the "Départ" list (in line order) and the selected one; `disabled` ones are shown greyed. */
+  setStops(stops: readonly { name: string; disabled?: boolean }[], selected: number): void;
   /** Enables the VR button when WebXR immersive-vr is supported. */
   setVrAvailable(available: boolean): void;
   dispose(): void;

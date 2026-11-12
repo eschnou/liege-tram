@@ -4,6 +4,7 @@ import type { QualityTier, WeatherKind } from '../core/contracts.ts';
 import { h, html } from './dom.ts';
 import { WEATHER_FR, WEATHER_ORDER } from './format.ts';
 import { ICON } from './icons.ts';
+import { BRAND, wordmarkHTML } from '../brand/brand.ts';
 import type { Menu, MenuCallbacks, MenuScreen, MenuSettings } from './types.ts';
 
 const WEATHER_ICON: Record<WeatherKind, keyof typeof ICON> = {
@@ -37,7 +38,15 @@ export const DEFAULT_SETTINGS: MenuSettings = {
   quality: 'high',
   volume: 0.8,
   assists: { autoDeadman: false, autoStart: true, autoPantograph: true, simplifiedDoors: false },
+  bloom: 1,
 };
+
+const BLOOM_LEVELS = [
+  { id: '0', label: 'Aucun' },
+  { id: '0.5', label: 'Discret' },
+  { id: '1', label: 'Normal' },
+  { id: '1.5', label: 'Fort' },
+];
 
 const hhmm = (t: number) => {
   const m = Math.round(t * 60) % 1440;
@@ -103,6 +112,9 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
   const quality = segmented(QUALITY.map((q) => ({ id: q.id, label: q.label })), (id) => { s.quality = id; sync(); fire('quality'); });
   const qualityHint = h('p', 'mn-hint');
 
+  const bloomSeg = segmented(BLOOM_LEVELS, (id) => { s.bloom = Number(id); sync(); fire('bloom'); });
+  const bloomHint = h('p', 'mn-hint', 'Halo autour des lampadaires et des phares, la nuit uniquement.');
+
   const volLabel = h('span', 'mn-val');
   const volSlider = h('input', 'mn-range');
   volSlider.type = 'range';
@@ -128,6 +140,47 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
     assistList.append(label);
   }
 
+  // ── departure stop ──
+  let stops: { name: string; disabled?: boolean }[] = [];
+  let stopSel = 0;
+  const stopGrid = h('div', 'mn-stops');
+  stopGrid.setAttribute('role', 'radiogroup');
+  stopGrid.setAttribute('aria-label', 'Arrêt de départ');
+  const stopBtns: HTMLButtonElement[] = [];
+  function paintStops() {
+    stopGrid.textContent = '';
+    stopBtns.length = 0;
+    stops.forEach((st, i) => {
+      const b = h('button', 'mn-stop');
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.innerHTML = `<i>${i + 1}</i><span></span>`;
+      b.querySelector('span')!.textContent = st.name;
+      b.disabled = !!st.disabled;
+      if (st.disabled) b.title = 'Terminus du tronçon';
+      b.addEventListener('click', () => {
+        if (st.disabled) return;
+        stopSel = i;
+        syncStops();
+        cb.onStartStop?.(i);
+      });
+      stopBtns.push(b);
+      stopGrid.append(b);
+    });
+    syncStops();
+  }
+  function syncStops() {
+    stopBtns.forEach((b, i) => {
+      b.classList.toggle('on', i === stopSel);
+      b.setAttribute('aria-checked', String(i === stopSel));
+    });
+    const name = stops[stopSel]?.name;
+    restart.innerHTML = `${ICON.restart}<span>${name ? 'Recommencer à ' : 'Recommencer à la gare'}</span>`;
+    if (name) restart.querySelector('span')!.textContent = `Recommencer à ${name}`;
+  }
+  const stopSection = h('section', 'mn-sec', [h('h3', 'lt-cap', 'Départ'), stopGrid]);
+  stopSection.hidden = true;
+
   const section = (title: string, ...kids: (Node | string)[]) => h('section', 'mn-sec', [h('h3', 'lt-cap', title), ...kids]);
   const row = (...kids: Node[]) => h('div', 'mn-row', kids);
 
@@ -138,7 +191,9 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
       section('Météo', weatherGrid),
     ]),
     h('div', 'mn-col', [
+      stopSection,
       section('Qualité graphique', quality.el, qualityHint),
+      section('Halo des lumières', bloomSeg.el, bloomHint),
       section('Volume', row(h('span', 'mn-grow'), volLabel), volSlider),
       section('Assistances', assistList),
     ]),
@@ -154,6 +209,10 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
   const restart = h('button', 'mn-btn');
   restart.type = 'button';
   restart.innerHTML = `${ICON.restart}<span>Recommencer à la gare</span>`;
+  const quit = h('button', 'mn-btn quit');
+  quit.type = 'button';
+  quit.innerHTML = `<span>Quitter</span>`;
+  quit.addEventListener('click', () => cb.onQuit?.());
   const vr = h('button', 'mn-btn vr');
   vr.type = 'button';
   const resume = () => (screen === 'title' ? cb.onStart({ ...s, assists: { ...s.assists } }) : cb.onResume());
@@ -161,8 +220,10 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
   restart.addEventListener('click', () => cb.onRestart());
   vr.addEventListener('click', () => vrAvailable && cb.onVR?.());
 
-  const foot = h('footer', 'mn-foot', [vr, h('span', 'mn-grow'), restart, primary]);
-  const card = h('div', 'mn-card', [h('header', 'mn-head', [badge, h('div', '', [title, sub])]), grid, foot]);
+  const foot = h('footer', 'mn-foot', [quit, vr, h('span', 'mn-grow'), restart, primary]);
+  const brandEl = h('div', 'mn-brand');
+  brandEl.innerHTML = wordmarkHTML({ size: 'md', badge: true });
+  const card = h('div', 'mn-card', [brandEl, h('header', 'mn-head', [badge, h('div', '', [title, sub])]), grid, foot]);
   const wrap = h('div', 'lt-menu lt-ui', [card]);
   wrap.setAttribute('role', 'dialog');
   wrap.setAttribute('aria-modal', 'true');
@@ -185,21 +246,25 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
     volSlider.value = String(Math.round(s.volume * 100));
     volSlider.style.setProperty('--fill', `${s.volume * 100}%`);
     volLabel.textContent = `${Math.round(s.volume * 100)} %`;
+    bloomSeg.set(String(s.bloom));
     for (const [k, i] of assistInputs) i.checked = s.assists[k as keyof MenuSettings['assists']];
   }
 
   function paintScreen() {
     wrap.dataset.screen = screen;
+    brandEl.hidden = screen !== 'title';
+    badge.hidden = screen === 'title';
     if (screen === 'title') {
-      title.textContent = 'Tram de Liège — Ligne T1';
-      sub.textContent = 'Simulateur de conduite · Gare des Guillemins → Place Saint-Lambert';
+      title.textContent = '';
+      sub.textContent = '';
       primary.innerHTML = `${ICON.play}<span>Commencer la conduite</span>`;
     } else {
       title.textContent = 'Pause';
-      sub.textContent = 'Tram de Liège — Ligne T1';
+      sub.textContent = BRAND.name;
       primary.innerHTML = `${ICON.play}<span>Reprendre</span>`;
     }
     restart.hidden = screen === 'title';
+    quit.hidden = screen === 'title';
     vr.innerHTML = `${ICON.vr}<span>${vrAvailable ? 'Entrer en mode VR' : 'Mode VR'}</span>${vrAvailable ? '' : '<em>bientôt</em>'}`;
     vr.classList.toggle('off', !vrAvailable);
     vr.setAttribute('aria-disabled', String(!vrAvailable));
@@ -229,6 +294,12 @@ export function createMenu(root: HTMLElement, cb: MenuCallbacks): Menu {
       Object.assign(s, p);
       if (p.assists) s.assists = { ...s.assists, ...p.assists };
       sync();
+    },
+    setStops(list, selected) {
+      stops = list.map((x) => ({ ...x }));
+      stopSel = Math.max(0, Math.min(stops.length - 1, selected));
+      stopSection.hidden = stops.length === 0;
+      paintStops();
     },
     setVrAvailable(a) {
       vrAvailable = a;

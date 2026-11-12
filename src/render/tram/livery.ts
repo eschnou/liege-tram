@@ -99,7 +99,7 @@ export function livWithMode(code: number, mode: number): number {
 
 // ───────── TS twins of the shape functions (build-time classification) ─────────
 
-function sdCorner(qx: number, qy: number, r: number): number {
+export function sdCorner(qx: number, qy: number, r: number): number {
   qx += r;
   qy += r;
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;

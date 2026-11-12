@@ -39,7 +39,9 @@ varying float vI;
 varying float vFog;
 void main() {
   if (vI <= 0.0) discard;
-  float along = vQ.y, across = abs(vQ.x);
+  // clamped: with MSAA, edge pixels are shaded at the pixel centre outside the quad (extrapolated varyings) and
+  // pow(negative) is NaN — which the bloom used to spread over the whole frame
+  float along = clamp(vQ.y, 0.0, 1.0), across = min(abs(vQ.x), 1.0);
   float f;
   vec3 c;
   if (vQ.z > 0.0) {

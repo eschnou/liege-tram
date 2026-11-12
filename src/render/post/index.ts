@@ -71,9 +71,11 @@ export interface PostProcessing {
   cameraChanged(): void;
   setCamera(camera: PerspectiveCamera): void;
   /** Live tuning (dev overlay / tests). */
-  readonly params: GradeParams & { bloomThreshold: number; bloomIntensity: number; aoIntensity: number };
+  readonly params: GradeParams & { bloomThreshold: number; bloomIntensity: number; glareThreshold: number; glareIntensity: number; aoIntensity: number; night: number; bloomGain: number; legacy: boolean };
   setAoEnabled(on: boolean): void;
   setBloomEnabled(on: boolean): void;
+  /** Effective per-frame values (scene units), for traces. */
+  readonly stats: { bloomThreshold: number; bloomIntensity: number; glareThreshold: number; glareIntensity: number };
   readonly composer: EffectComposer;
   dispose(): void;
 }
@@ -195,8 +197,9 @@ vec3 ltACES(vec3 color) {
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
   vec3 c = inputColor.rgb;
   // NaN / Inf / negative guard: one bad pixel must never turn the frame white
-  if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
-  c = max(c, vec3(0.0)) * whiteBalance;
+  // NaN → black pixel, ±Inf → clamped (white): a single bad pixel stays a single pixel
+  if (any(isnan(c))) c = vec3(0.0);
+  c = clamp(c, vec3(0.0), vec3(6.0e4)) * whiteBalance;
   c = ltACES(c);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = max(mix(vec3(l), c, saturation), 0.0);
@@ -258,6 +261,23 @@ export function createPostProcessing(renderer: WebGLRenderer, scene: Scene, came
     });
   }
 
+  // The SSAO sampling radius is a #define derived from the render height (RADIUS_SQ): every dynamic-resolution step
+  // recompiled the SSAO program (a 50–150 ms hitch in play). Make it a uniform: one program for every resolution.
+  if (ssao) {
+    const m = ssao.ssaoMaterial as unknown as ShaderMaterial & { r: number; resolution: Vector2; updateRadius(): void };
+    const uR = new Uniform(1);
+    m.uniforms.uRadiusSq = uR;
+    if (m.fragmentShader.includes('RADIUS_SQ')) {
+      m.fragmentShader = m.fragmentShader.replace(/RADIUS_SQ/g, 'uRadiusSq').replace('#include <common>', '#include <common>\nuniform float uRadiusSq;');
+      m.updateRadius = function () {
+        const r = this.r * this.resolution.height;
+        uR.value = r * r;
+      };
+      m.updateRadius();
+      m.needsUpdate = true;
+    } else console.warn('[post] SSAO shader changed: radius stays a define');
+  }
+
   const bloom = new BloomEffect({
     mipmapBlur: true,
     luminanceThreshold: BLOOM_THRESHOLD,
@@ -267,13 +287,30 @@ export function createPostProcessing(renderer: WebGLRenderer, scene: Scene, came
     levels: tier === 'medium' ? 5 : 7,
   });
   bloom.blendMode.blendFunction = wantBloom ? BlendFunction.ADD : BlendFunction.SKIP;
+  // Glare: a second, tight bloom on the really hot sources only (lamp heads, head- and tail-lamps, signals; threshold
+  // ≈ 10 in exposed luminance, far above lit windows ≈ 1–3): a small bright halo that swallows the lamp's flat shape,
+  // the way a camera / the eye sees a headlamp at night, instead of a sharp white slab. 4 mip levels, little radius.
+  const glare = new BloomEffect({ mipmapBlur: true, luminanceThreshold: 8, luminanceSmoothing: 6, intensity: 0.75, radius: 0.36, levels: 4 });
+  glare.blendMode.blendFunction = wantBloom ? BlendFunction.ADD : BlendFunction.SKIP;
+  // Sanitise the bloom input: the mipmap blur spreads a single NaN / Inf texel over most of the frame (a NaN + anything
+  // is NaN), so one bad fragment (MSAA-extrapolated varyings, a specular singularity) would blank the picture. NaN → 0,
+  // negatives → 0, and a firefly clamp in scene units (lamp heads are ≈ 40, headlamps ≈ 20; 4000 still saturates).
+  for (const b of [bloom, glare]) {
+    const lm = b.luminanceMaterial;
+    const src = lm.fragmentShader;
+    const needle = 'vec4 texel=texture2D(inputBuffer,vUv);';
+    if (src.includes(needle)) {
+      lm.fragmentShader = src.replace(needle, `${needle}if(any(isnan(texel))||any(isinf(texel)))texel=vec4(0.0);texel=clamp(texel,vec4(0.0),vec4(4000.0));`);
+      lm.needsUpdate = true;
+    } else console.warn('[post] bloom luminance shader changed: input not sanitised');
+  }
 
   const grade = new GradeEffect();
   const vignette = new VignetteEffect({ offset: 0.28, darkness: 0.42 });
 
   const effects: Effect[] = [];
   if (ssao) effects.push(ssao);
-  effects.push(bloom, grade, vignette);
+  effects.push(bloom, glare, grade, vignette);
   const effectPass = new EffectPass(camera, ...effects);
   effectPass.dithering = true;
   composer.addPass(effectPass);
@@ -284,26 +321,57 @@ export function createPostProcessing(renderer: WebGLRenderer, scene: Scene, came
     whiteBalance: new Color(1, 1, 1),
     bloomThreshold: BLOOM_THRESHOLD,
     bloomIntensity: 0.75,
+    glareThreshold: 10,
+    /** 0 by day … 1 at night (set every frame by the app from the environment). */
+    night: 1,
+    /** User setting: 0 off, 1 normal. */
+    bloomGain: 1,
+    /** Dev comparison only: the previous exposure-driven bloom that also bloomed by day (flashing rail glints). */
+    legacy: false,
+    glareIntensity: 0.75,
     aoIntensity: 1.7,
   };
   const gU = grade.uniforms;
+  const stats = { bloomThreshold: 0, bloomIntensity: 0, glareThreshold: 0, glareIntensity: 0 };
   let cam = camera;
   let lastProj = '';
+  let bloomLive = true;
+  for (const b of [bloom, glare]) {
+    const upd = b.update.bind(b);
+    b.update = (r, i, d) => {
+      if (bloomLive) upd(r, i, d);
+    };
+  }
 
   const post: PostProcessing = {
     enabled: true,
     composer,
     params,
+    stats,
     render(dt) {
       const exposure = Number.isFinite(renderer.toneMappingExposure) ? renderer.toneMappingExposure : 1;
       gU.get('exposure')!.value = exposure;
       gU.get('saturation')!.value = params.saturation;
       gU.get('contrast')!.value = params.contrast;
       (gU.get('whiteBalance')!.value as Vector3).set(params.whiteBalance.r, params.whiteBalance.g, params.whiteBalance.b);
-      // daylight: only really hot sources (sun glints, headlights) glow, and softly; night: lamps, signals, windows
-      const night = Math.min(1, Math.max(0, (exposure - 1.05) / 1.4));
+      // Bloom and glare are for light SOURCES in the dark (lamps, signals, head/tail lamps, lit displays). By day the only
+      // pixels above any threshold are specular glints (rails, wet road, glass, car paint) and they flared as flashes
+      // while driving, so both fade out completely with daylight: `params.night` (0 day … 1 night) comes from the
+      // environment (the app sets it from the scene's darkness), × the user's setting `params.bloomGain` (0 = off).
+      const night = params.legacy ? Math.min(1, Math.max(0, (exposure - 1.05) / 1.4)) : Math.min(1, Math.max(0, params.night));
+      const w = (params.legacy ? 0.32 + 0.68 * night : night * night * (3 - 2 * night)) * Math.max(0, params.bloomGain);
       bloom.luminanceMaterial.threshold = (params.bloomThreshold * (1 + 1.6 * (1 - night))) / Math.max(0.2, exposure);
-      bloom.intensity = params.bloomIntensity * (0.32 + 0.68 * night);
+      bloom.intensity = params.bloomIntensity * w;
+      // glare threshold in exposed units (≈ 10): only lamps and headlamps
+      glare.luminanceMaterial.threshold = params.glareThreshold / Math.max(0.2, exposure);
+      glare.luminanceMaterial.smoothing = (params.glareThreshold * 0.8) / Math.max(0.2, exposure);
+      glare.intensity = params.glareIntensity * w;
+      // at intensity 0 the luminance and blur passes are skipped (see the update wrappers): free by day
+      bloomLive = w > 0.002;
+      stats.bloomThreshold = bloom.luminanceMaterial.threshold;
+      stats.bloomIntensity = bloom.intensity;
+      stats.glareThreshold = glare.luminanceMaterial.threshold;
+      stats.glareIntensity = glare.intensity;
       if (ssao) ssao.intensity = params.aoIntensity;
       // projection changes (zoom, dynamic near plane) must reach the AO material
       const e = cam.projectionMatrix.elements;
@@ -336,6 +404,7 @@ export function createPostProcessing(renderer: WebGLRenderer, scene: Scene, came
     },
     setBloomEnabled(on) {
       bloom.blendMode.blendFunction = on ? BlendFunction.ADD : BlendFunction.SKIP;
+      glare.blendMode.blendFunction = on ? BlendFunction.ADD : BlendFunction.SKIP;
     },
     dispose() {
       composer.dispose();

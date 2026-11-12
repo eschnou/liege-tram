@@ -16,12 +16,12 @@
  * `input.addSource`, take over the camera (renderer.xr), set `presenter.post = null` and call `game.frame()` from
  * `renderer.setAnimationLoop` — exactly what the desktop loop does here.
  */
-import { ACESFilmicToneMapping, type Light, Matrix4, type PointLight, type SpotLight, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
+import { ACESFilmicToneMapping, HalfFloatType, type Light, WebGLRenderTarget, Matrix4, type PointLight, type SpotLight, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
 import { createAudio, type AudioEngine, type AudioFrame } from '../audio/index.ts';
 import type { QualitySettings, SimEvent, TramControlState, TramState, WeatherKind } from '../core/contracts.ts';
 import { Environment } from '../core/env/index.ts';
 import { EventBus } from '../core/events.ts';
-import { createCityLife, type CityLife } from '../core/life/index.ts';
+import { createCityLife, DEFAULT_MAX_PEDESTRIANS, DEFAULT_MAX_VEHICLES, type CityLife } from '../core/life/index.ts';
 import { Simulation } from '../core/sim/index.ts';
 import type { TrackPath } from '../core/track/index.ts';
 import { createInput, type Input, type InputAction } from '../input/index.ts';
@@ -31,7 +31,7 @@ import { createPostProcessing, type PostProcessing } from '../render/post/index.
 import { createTramModel, type TramModel } from '../render/tram/index.ts';
 import { createWorld, type World } from '../render/world/index.ts';
 import type { WorldBuildContext, WorldFrame } from '../render/world/types.ts';
-import { createHud, createMenu, type Hud, type HudView, type Menu, type MenuSettings } from '../ui/index.ts';
+import { createHud, createMenu, type Hud, type HudLayout, type HudSchedule, type HudView, type Menu, type MenuSettings } from '../ui/index.ts';
 import { WEATHER_FR } from '../ui/format.ts';
 import { createGroundSampler, type GroundModel } from '../world/ground.ts';
 import { loadSurface, type SurfaceMap } from '../world/surface.ts';
@@ -42,6 +42,8 @@ import { chooseTier, gpuInfo } from './quality.ts';
 import { createHint, createNotice, createSummary, nextPaint, showFatal, type LoadingScreen, type RunSummary } from './screens.ts';
 import { saveSettings, WEATHERS, type StoredSettings, type UrlOptions } from './settings.ts';
 import { createSoundscape } from './soundscape.ts';
+import { FrameProfiler } from './profiler.ts';
+import { LumTrace } from './lumtrace.ts';
 
 type State = 'title' | 'running' | 'paused' | 'summary';
 
@@ -154,7 +156,7 @@ export async function createGame(deps: GameDeps) {
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = quality.shadows;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap; // (r187 replaces PCFSoft by PCF at the first shadow render: say so up front, or every warm-up program is the wrong variant)
   renderer.setClearColor(0x0b0d10, 1);
   // count every render of a frame (shadow, mirrors, post passes), reset once per frame in frame()
   renderer.info.autoReset = false;
@@ -192,7 +194,8 @@ export async function createGame(deps: GameDeps) {
   t = performance.now();
   loading.stage('sim', 0.1, 'Ligne, signaux, horaires');
   await nextPaint();
-  const startStation = url.start ?? 0;
+  // departure stop: ?start= (index or id) for this session, else the one picked in the menu (remembered)
+  let startStation: number | string = url.start ?? settings.startStop ?? 0;
   if (url.mode) settings.mode = url.mode;
   const envBus = new EventBus();
   const env = new Environment({
@@ -212,12 +215,19 @@ export async function createGame(deps: GameDeps) {
     startStation,
     coldStart: !settings.assists.autoStart,
     holdForSchedule: true,
-    ai: { opposite: 2, ahead: 1, behind: 0 },
+    // Owner decision: no AI tram on the player's own track, only oncoming trams on the other one.
+    ai: { opposite: 2, ahead: 0, behind: 0 },
   });
   sim.paused = true;
   envBus.onAny((e) => sim.bus.emit(e));
   const tracks = new Map<string, TrackPath>(sim.tracks);
   const track = sim.playerTrack;
+  const lineStops = sim.stops.get(track.id) ?? [];
+  {
+    const i = typeof startStation === 'number' ? startStation : lineStops.findIndex((x) => x.id === startStation);
+    startStation = clamp(i < 0 ? 0 : i, 0, Math.max(0, lineStops.length - 1));
+    if (lineStops[startStation]?.terminal) startStation = Math.max(0, startStation - 1);
+  }
   const ground: GroundModel = createGroundSampler(data, terrain, tracks.values());
   loading.stage('sim', 0.45, 'Circulation et piétons');
   await nextPaint();
@@ -225,8 +235,8 @@ export async function createGame(deps: GameDeps) {
   try {
     life = createCityLife(data, sim, {
       radius: tier === 'quest' ? 220 : 320,
-      maxVehicles: Math.round(130 * quality.density),
-      maxPedestrians: Math.round(240 * quality.density),
+      maxVehicles: Math.round(DEFAULT_MAX_VEHICLES * quality.density),
+      maxPedestrians: Math.round(DEFAULT_MAX_PEDESTRIANS * quality.density),
     });
   } catch (e) {
     errors.report('vie urbaine', e);
@@ -276,22 +286,20 @@ export async function createGame(deps: GameDeps) {
   }
   // Real lights (furniture's lamp pool, tram headlights / cab lamp) cost every lit fragment of every material even at
   // intensity 0 (three keeps them in the shader loop): measured 57 → 22 ms for the cab view at 1600×900 on an M1.
-  // All of them are switched off as ONE block while every one is dark (by day), so there are exactly two shader
-  // variants per material — all lights (compiled during loading) and none (compiled in the first frames).
-  const lightGroups: { lights: Light[]; on: boolean }[] = [];
-  {
-    const collect = (root: Object3D) => {
-      const lights: Light[] = [];
-      root.traverse((o) => {
-        if ((o as PointLight).isPointLight || (o as SpotLight).isSpotLight) lights.push(o as Light);
-      });
-      if (!lightGroups.length) lightGroups.push({ lights: [], on: true });
-      lightGroups[0].lights.push(...lights);
-    };
-    for (const p of world.parts) if (p.part) collect(p.part.group);
-    collect(playerModel.root);
-    for (const m of aiModels.values()) collect(m.root);
-  }
+  // The furniture part switches its own pool as one block (on while the street lights are lit); every other real light
+  // (trams) follows that switch, so there are exactly two light setups — all lights (compiled during loading) and none
+  // (compiled during loading too, see the warm-up) — i.e. two shader variants per material. Without a furniture part,
+  // the fallback is the old rule: everything off while every light is dark.
+  const collectLights = (root: Object3D, out: Light[]) =>
+    root.traverse((o) => {
+      if ((o as PointLight).isPointLight || (o as SpotLight).isSpotLight) out.push(o as Light);
+    });
+  const poolLights: Light[] = [];
+  const otherLights: Light[] = [];
+  for (const p of world.parts) if (p.part) collectLights(p.part.group, p.name === 'furniture' ? poolLights : otherLights);
+  collectLights(playerModel.root, otherLights);
+  for (const m of aiModels.values()) collectLights(m.root, otherLights);
+  let lightsOn = true;
   for (const p of world.parts) if (p.status !== 'ok') errors.report(`partie « ${p.name} »`, p.error ?? 'échec');
   lap('world', t);
 
@@ -334,6 +342,7 @@ export async function createGame(deps: GameDeps) {
       // high-density displays need less MSAA (the pixels are small; wires are thin geometry, still covered by 2×)
       const msaa = renderer.getPixelRatio() >= 1.4 ? 2 : 4;
       post = createPostProcessing(renderer, scene, camera, quality, { ao: url.ao ? undefined : false, bloom: url.bloom, msaa });
+      post.params.bloomGain = settings.bloom;
     } catch (e) {
       errors.report('post-traitement', e);
       post = null;
@@ -345,7 +354,11 @@ export async function createGame(deps: GameDeps) {
   // ───────────────────────────── state ─────────────────────────────
   let state: State = 'title';
   let photo = false;
-  let hudHidden = false;
+  const HUD_LAYOUTS: HudLayout[] = ['full', 'minimal', 'off'];
+  const HUD_LABEL: Record<HudLayout, string> = { full: 'Complet', minimal: 'Minimal', off: 'Masqué (alertes seules)' };
+  /** Inside the tram the cab's own displays show speed, voltage and doors: the HUD keeps a separate, minimal layout. */
+  const insideView = () => rig.current === 'cab' || rig.current === 'saloon';
+  const hudLayout = (): HudLayout => (insideView() ? settings.hudInside : settings.hudOutside);
   let timeTarget: number | null = null;
   let pendingQuality: string | null = null;
   const run = {
@@ -395,8 +408,18 @@ export async function createGame(deps: GameDeps) {
       startRun();
     },
     onChange: (s, k) => applyMenu(s, k),
+    onQuit: () => {
+      saveSettings(settings);
+      location.href = location.pathname;
+    },
+    onStartStop: (i) => {
+      startStation = i;
+      settings.startStop = i;
+      saveSettings(settings);
+    },
   });
-  menu.setSettings({ mode: settings.mode, timeOfDay: env.state.timeOfDay, weather: env.state.weather, quality: tier, volume: settings.volume, assists: settings.assists });
+  menu.setStops(lineStops.map((x) => ({ name: x.name, disabled: x.terminal })), startStation as number);
+  menu.setSettings({ mode: settings.mode, timeOfDay: env.state.timeOfDay, weather: env.state.weather, quality: tier, volume: settings.volume, assists: settings.assists, bloom: settings.bloom });
   menu.setVrAvailable(false);
 
   function applyMenu(s: MenuSettings, k?: keyof MenuSettings): void {
@@ -411,6 +434,10 @@ export async function createGame(deps: GameDeps) {
     if (!k || k === 'weather') {
       if (s.weather !== env.state.weather) setWeather(s.weather, state === 'title' ? 0 : 6);
       settings.weather = s.weather;
+    }
+    if (!k || k === 'bloom') {
+      settings.bloom = s.bloom;
+      if (post) post.params.bloomGain = s.bloom;
     }
     if (!k || k === 'volume') {
       settings.volume = s.volume;
@@ -444,7 +471,11 @@ export async function createGame(deps: GameDeps) {
 
   function setWeather(w: WeatherKind, seconds: number): void {
     env.setWeather(w, seconds);
-    if (seconds <= 0) sky.invalidate();
+    if (seconds <= 0) {
+      // an instant change (menu, automation) starts from a settled ground: no snow left over from a previous choice
+      if (w !== 'snow') env.setSnowCover(0);
+      sky.invalidate();
+    }
   }
 
   function setMode(mode: 'drive' | 'ride', announce = true): void {
@@ -479,6 +510,7 @@ export async function createGame(deps: GameDeps) {
     summary.hide();
     menu.hide();
     sim.restart(startStation);
+    life?.followPlayer();
     const e = sim.entry;
     if (!settings.assists.autoStart) {
       // cold cab: pantograph down, everything off (what the assists imply)
@@ -502,21 +534,73 @@ export async function createGame(deps: GameDeps) {
     soundscape?.clear();
     state = 'running';
     input.setEnabled(true);
-    hud.setVisible(!photo && !hudHidden);
+    hud.setLayout(hudLayout());
+    hud.setVisible(!photo);
     void audio?.resume();
     env.timeScale = clockScale;
     canvas.focus({ preventScroll: true });
-    // key names as printed on the user's keyboard (AZERTY / QWERTY), from the input module's bindings
-    const key = (id: string) => `<kbd>${(input.bindings.find((b) => b.id === id)?.keys[0] ?? '?').replace(/</g, '&lt;')}</kbd>`;
-    const stop = sim.line.view.hasNextStop ? sim.line.view.nextStop.name : 'Gare des Guillemins';
-    if (settings.mode === 'drive') {
-      const auto = settings.assists.autoDeadman ? '' : ` · maintenez ${key('deadman')} (veille)`;
-      hint.show(
-        `<b>${stop}</b> — libérez les portes ${key('doorRight')} pour l’embarquement, fermez-les ${key('doorClose')}, puis partez :` +
-          ` manipulateur ${key('leverUp')}/${key('leverDown')}${auto}. Aide ${key('help')} · caméras <kbd>1</kbd>–<kbd>6</kbd>`,
-        14000,
-      );
-    } else hint.show(`<b>Balade automatique</b> — le tram roule seul. Caméras <kbd>1</kbd>–<kbd>6</kbd> · reprendre les commandes ${key('ride')}`, 9000);
+    coachReset();
+  }
+
+  // ───────────────────────────── contextual hints (state-driven, transient) ─────────────────────────────
+  // One short line chosen from the tram's state (standing at a stop with closed doors → release them; exchange over →
+  // close them; locked and allowed to leave → master controller…). A hint disappears as soon as its condition is no
+  // longer true (e.g. the tram moves), and each one is shown at most ~14 s per occurrence.
+  const coachSt = { key: '', shown: 0, acc: 0, runT: 0, done: new Set<string>() };
+  // key names as printed on the user's keyboard (AZERTY / QWERTY), from the input module's bindings
+  const kbd = (id: string) => `<kbd>${(input.bindings.find((b) => b.id === id)?.keys[0] ?? '?').replace(/</g, '&lt;')}</kbd>`;
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  function coachReset(): void {
+    coachSt.key = '';
+    coachSt.shown = coachSt.acc = coachSt.runT = 0;
+    coachSt.done.clear();
+    hint.hide();
+  }
+  function coachPick(): [string, string] | null {
+    if (state !== 'running' || photo) return null;
+    const first = coachSt.runT < 25 ? ` · aide ${kbd('help')} · caméras <kbd>1</kbd>–<kbd>6</kbd>` : '';
+    if (sim.mode === 'ride') return coachSt.runT < 9 ? ['ride', `<b>Balade automatique</b> — le tram roule seul. Reprendre les commandes ${kbd('ride')}${first}`] : null;
+    const p = sim.player.state;
+    const lv = sim.line.view;
+    if (Math.abs(p.v) > 0.3 || !lv.hasNextStop) return null;
+    const ns = lv.nextStop;
+    const atStop = lv.phase === 'atStation' || Math.abs(ns.distance) < 3;
+    const name = esc(ns.name);
+    const ctl = input.controls;
+    if (atStop) {
+      const doors = ns.side === 'left' ? p.doorsLeft : p.doorsRight;
+      const closed = doors.phase === 'closed';
+      // standing on the mark before the arrival registers, or arrived with the exchange still to do
+      if (closed && (sim.line.exchanging || lv.phase !== 'atStation')) return [`release ${ns.id}`, `<b>${name}</b> — libérez les portes ${kbd(ns.side === 'left' ? 'doorLeft' : 'doorRight')} pour l’échange des voyageurs${first}`];
+      if (!closed && sim.line.exchanging) return null;
+      if (!p.doorsLocked) return sim.line.canDepart ? [`close ${ns.id}`, `Échange terminé — fermez les portes ${kbd('doorClose')}${first}`] : null;
+      if (!sim.line.canDepart) return [`hold ${ns.id}`, `Portes verrouillées — attendez l’heure de départ`];
+    }
+    if (p.doorsLocked && ctl.master <= 0.02 && ((atStop && lv.phase === 'atStation') || (!atStop && coachSt.runT < 25))) {
+      const auto = settings.assists.autoDeadman ? '' : ` · maintenez ${kbd('deadman')} (veille)`;
+      const rev = ctl.reverser <= 0 ? `inverseur en avant, puis ` : '';
+      return [`go ${ns.id}`, `Prêt au départ — ${rev}manipulateur ${kbd('leverUp')}/${kbd('leverDown')}${auto}${first}`];
+    }
+    return null;
+  }
+  function coach(dt: number): void {
+    coachSt.runT += dt;
+    coachSt.acc += dt;
+    if (coachSt.key) coachSt.shown += dt;
+    if (coachSt.acc < 0.25) return;
+    coachSt.acc = 0;
+    const pick = coachPick();
+    const k = pick && !coachSt.done.has(pick[0]) ? pick[0] : '';
+    if (k !== coachSt.key) {
+      coachSt.key = k;
+      coachSt.shown = 0;
+      if (pick && k) hint.show(pick[1], 14000);
+      else hint.hide();
+    } else if (k && coachSt.shown > 14) {
+      coachSt.done.add(k);
+      coachSt.key = '';
+      hint.hide();
+    }
   }
 
   function pause(): void {
@@ -590,12 +674,20 @@ export async function createGame(deps: GameDeps) {
         rig.resetLook();
         break;
       case 'toggleHud':
-        hudHidden = !hudHidden;
-        hud.setVisible(!hudHidden && !photo && state !== 'title');
+        if (state === 'title') break;
+        {
+          // cycle full → minimal → off for the current view class (inside the tram / external cameras), remembered
+          const next = HUD_LAYOUTS[(HUD_LAYOUTS.indexOf(hudLayout()) + 1) % HUD_LAYOUTS.length];
+          if (insideView()) settings.hudInside = next;
+          else settings.hudOutside = next;
+          saveSettings(settings);
+          hud.setLayout(next);
+          notice.show(HUD_LABEL[next], insideView() ? 'Affichage · vues intérieures' : 'Affichage · caméras extérieures', 1600);
+        }
         break;
       case 'photoMode':
         photo = !photo;
-        hud.setVisible(!photo && !hudHidden && state !== 'title');
+        hud.setVisible(!photo && state !== 'title');
         notice.setVisible(!photo);
         hint.setVisible(!photo);
         errors.setVisible(!photo);
@@ -643,6 +735,44 @@ export async function createGame(deps: GameDeps) {
     fps: 60,
   };
   const nextStation = { name: '', distance: 0 };
+  const schedule: HudSchedule = {
+    arrivalIn: 0, arrivalClock: '', deviation: 0, atPlatform: false, departureIn: 0, departureClock: '', departurePermitted: false, exchanging: false, doorsOpen: false, upcoming: [],
+  };
+  const upcomingPool = Array.from({ length: 4 }, () => ({ name: '', clock: '' }));
+  let schedAcc = 1;
+  /** Timetable for the HUD, from the line service's timetable (refreshed 4× per second). */
+  function updateSchedule(dt: number): HudSchedule | undefined {
+    const lv = sim.line.view;
+    const entries = sim.line.timetable?.entries;
+    if (!lv.hasNextStop || !entries) return undefined;
+    schedAcc += dt;
+    if (schedAcc < 0.25) return schedule;
+    schedAcc = 0;
+    const idx = lv.nextStop.index;
+    const e = entries[idx];
+    if (!e) return undefined;
+    const now = lv.serviceTime;
+    const clockAt = (sec: number) => hhmm(env.state.timeOfDay + ((sec - now) * Math.max(1e-6, env.timeScale || 1)) / 3600);
+    schedule.arrivalIn = e.arrive - now;
+    schedule.arrivalClock = clockAt(e.arrive);
+    schedule.deviation = lv.scheduleDeviation;
+    schedule.atPlatform = lv.phase === 'atStation';
+    schedule.departureIn = e.depart - now;
+    schedule.departureClock = clockAt(e.depart);
+    schedule.departurePermitted = sim.line.canDepart;
+    schedule.exchanging = sim.line.exchanging;
+    const p = sim.player.state;
+    const doors = lv.nextStop.side === 'left' ? p.doorsLeft : p.doorsRight;
+    schedule.doorsOpen = doors.phase !== 'closed';
+    schedule.upcoming.length = 0;
+    for (let k = 1; k <= upcomingPool.length && idx + k < entries.length; k++) {
+      const u = upcomingPool[k - 1];
+      u.name = lineStops[idx + k]?.name ?? '';
+      u.clock = clockAt(entries[idx + k].arrive);
+      schedule.upcoming.push(u);
+    }
+    return schedule;
+  }
   const audioFrame: AudioFrame = {
     tram: sim.player.state,
     controls: input.controls,
@@ -666,15 +796,19 @@ export async function createGame(deps: GameDeps) {
   let resGood = 0;
   const dynRes = new URLSearchParams(location.search).get('dynres') !== '0';
 
-  function gateLights(): void {
-    for (const g of lightGroups) {
-      let on = false;
-      for (const l of g.lights) if (l.intensity > 1e-4) on = true;
-      if (on !== g.on) {
-        g.on = on;
-        for (const l of g.lights) l.visible = on;
-      }
+  function gateLights(force?: boolean): void {
+    let on: boolean;
+    if (force !== undefined) {
+      on = force;
+      for (const l of poolLights) l.visible = on;
+    } else if (poolLights.length) on = poolLights[0].visible;
+    else {
+      on = false;
+      for (const l of otherLights) if (l.intensity > 1e-4) on = true;
     }
+    if (on === lightsOn && force === undefined) return;
+    lightsOn = on;
+    for (const l of otherLights) l.visible = on;
   }
 
   function updateOccluders(): void {
@@ -713,6 +847,46 @@ export async function createGame(deps: GameDeps) {
   }
 
   let frameHook: ((cpuMs: number) => void) | null = null;
+  // ── profiler (dev hook app.profile): subsystem slots, world parts wrapped ──
+  const prof = new FrameProfiler(renderer, () => sky.stats.envUpdates);
+  let lumTrace: LumTrace | null = null;
+  let mirrorThisFrame = 0;
+  const P = {
+    sim: prof.slot('input+sim'),
+    trams: prof.slot('trams'),
+    rig: prof.slot('camera'),
+    precip: prof.slot('precip occluders'),
+    sky: prof.slot('sky'),
+    world: prof.slot('world (all parts)'),
+    lights: prof.slot('lights gate'),
+    mirrors: prof.slot('mirrors'),
+    audio: prof.slot('audio'),
+    hud: prof.slot('hud'),
+    render: prof.slot('render (CPU submit)'),
+  };
+  // simulation systems (city life: traffic, pedestrians, parked cars…) timed separately inside 'input+sim'
+  sim.systems.forEach((sys, k) => {
+    const slot = prof.slot(`sim system ${k}${sys === (life as unknown) ? ' (life)' : ''}`);
+    const orig = sys.step.bind(sys);
+    sys.step = (dt, sm) => {
+      if (!prof.capturing) return orig(dt, sm);
+      const t1 = performance.now();
+      orig(dt, sm);
+      prof.add(slot, performance.now() - t1);
+    };
+  });
+  for (const pi of world.parts) {
+    const part = pi.part;
+    if (!part?.update) continue;
+    const slot = prof.slot(`part:${pi.name}`);
+    const orig = part.update.bind(part);
+    part.update = (f: WorldFrame) => {
+      if (!prof.capturing) return orig(f);
+      const t1 = performance.now();
+      orig(f);
+      prof.add(slot, performance.now() - t1);
+    };
+  }
   /** Post chain switch (the XR session and the dev tools turn it off; the chain itself stays allocated). */
   let postOn = true;
   let lastResChange = 0;
@@ -779,21 +953,30 @@ export async function createGame(deps: GameDeps) {
     const visualDt = state === 'paused' ? 0 : dt;
 
     renderer.info.reset();
+    prof.begin();
+    prof.gpuBegin();
     const controls = stepGame(dt);
+    prof.lap(P.sim);
     const st = sim.player.state;
     const noseS = Math.min(track.length, sim.interpolatedS(sim.entry));
     const smp = track.sample(Math.max(0, noseS));
     guard.run('tram', () => poseTrams(visualDt, controls));
+    prof.lap(P.trams);
     const pose = rig.update({ dt, noseS, state: st, track, curvature: smp.curvature });
+    prof.lap(P.rig);
     guard.run('precipitation', updateOccluders);
     sky.setShadowFocus(pose.focus, pose.forward);
+    prof.lap(P.precip);
     guard.run('sky', () => sky.update(env.state, dt));
+    prof.lap(P.sky);
     frameW.dt = visualDt;
     frameW.time = sim.time;
     frameW.focusS = noseS;
     frameW.focusPos.set(smp.pos[0], smp.pos[1], smp.pos[2]);
     world.update(frameW);
+    prof.lap(P.world);
     gateLights();
+    prof.lap(P.lights);
     // cab rear-view monitors, ~6 Hz per side, only when they can be seen
     if (rig.current === 'cab' && playerModel.renderMirrors) {
       mirrorAcc += dt;
@@ -803,9 +986,11 @@ export async function createGame(deps: GameDeps) {
         const au = renderer.shadowMap.autoUpdate;
         renderer.shadowMap.autoUpdate = false;
         guard.run('rétroviseurs', () => playerModel.renderMirrors!(renderer, scene));
+        mirrorThisFrame = 1;
         renderer.shadowMap.autoUpdate = au;
       }
     }
+    prof.lap(P.mirrors);
     // audio
     if (audio) {
       camera.getWorldDirection(fwdV);
@@ -830,6 +1015,7 @@ export async function createGame(deps: GameDeps) {
         guard.run('sons de la ville', () => soundscape?.update(dt, camera.position));
       }
     }
+    prof.lap(P.audio);
     // HUD
     if (state !== 'title') {
       const lv = sim.line.view;
@@ -844,13 +1030,48 @@ export async function createGame(deps: GameDeps) {
       hudView.clock = hhmm(env.state.timeOfDay);
       hudView.mode = sim.mode;
       hudView.fps = Math.round(fps);
+      hudView.schedule = updateSchedule(dt);
+      hud.setLayout(hudLayout());
       guard.run('hud', () => hud.update(hudView));
+      guard.run('aide contextuelle', () => coach(dt));
     }
+    prof.lap(P.hud);
     // render
+    if (post) {
+      // bloom / glare only for light sources in the dark: 0 in daylight, 1 at night (smooth through twilight)
+      const dl = env.state.daylight;
+      post.params.night = 1 - clamp((dl - 0.02) / 0.3, 0, 1);
+    }
     const r0 = performance.now();
     if (post && postOn && !guard.failed.has('post-traitement')) {
       if (!guard.run('post-traitement', () => post!.render(dt))) renderer.render(scene, camera);
     } else renderer.render(scene, camera);
+    prof.lap(P.render);
+    prof.gpuEnd();
+    prof.end();
+    if (lumTrace?.capturing) {
+      let poolI = 0;
+      for (const l of poolLights) poolI += l.visible ? l.intensity : 0;
+      const pp = post?.stats;
+      lumTrace.capture({
+        expo: +renderer.toneMappingExposure.toFixed(4),
+        lux: +sky.stats.lux.toFixed(1),
+        bloomT: pp ? +pp.bloomThreshold.toFixed(3) : 0,
+        bloomI: pp ? +pp.bloomIntensity.toFixed(3) : 0,
+        glareI: pp ? +pp.glareIntensity.toFixed(3) : 0,
+        res: +resScale.toFixed(2),
+        env: sky.stats.envUpdates,
+        lights: lightsOn ? 1 : 0,
+        poolI: +poolI.toFixed(1),
+        lightning: +env.state.lightning.toFixed(3),
+        mirror: mirrorThisFrame,
+        cam: rig.current,
+        s: +st.s.toFixed(1),
+        v: +(st.v * 3.6).toFixed(1),
+        sunEl: +env.state.sunElevation.toFixed(4),
+      });
+    }
+    mirrorThisFrame = 0;
     const ms = performance.now() - now;
     void r0;
     frameMsAvg += (ms - frameMsAvg) * 0.05;
@@ -931,23 +1152,53 @@ export async function createGame(deps: GameDeps) {
   poseTrams(0.016, input.controls);
   rig.update({ dt: 0.016, noseS: sim.entry.tram.state.s, state: sim.player.state, track, curvature: 0 });
   world.update(frameW);
-  // compile every material up front (part by part, so the loading bar moves), hidden AI trams included
+  // Compile every material up front, for BOTH light setups (see gateLights), with every object made visible (nested
+  // hidden ones too: LOD levels, rain/snow, light cones, hidden AI trams…), in ONE batch so that the driver compiles in
+  // parallel (KHR_parallel_shader_compile): renderer.compile() only issues the programs, then the loading bar follows
+  // the programs that are ready (WebGLProgram.isReady() polls COMPLETION_STATUS without blocking).
   {
-    const chunks: Object3D[] = [playerModel.root, ...[...aiModels.values()].map((m) => m.root), ...world.group.children, ...scene.children.filter((c) => c.name.startsWith('env-'))];
-    const hidden = chunks.filter((c) => !c.visible);
-    hidden.forEach((c) => (c.visible = true));
-    let k = 0;
-    for (const c of chunks) {
-      try {
-        await renderer.compileAsync(c, camera, scene);
-      } catch (e) {
-        errors.report('compilation', e);
+    const hidden: Object3D[] = [];
+    scene.traverse((o) => {
+      if (!o.visible) {
+        hidden.push(o);
+        o.visible = true;
       }
-      k++;
-      loading.stage('shaders', 0.05 + (0.55 * k) / chunks.length, `Compilation des shaders · ${c.name || 'objet'}`);
+    });
+    const lightsWere = lightsOn;
+    // The program variant depends on the render target: rendering into a target (post chain, cab monitors) means no tone
+    // mapping and linear output, rendering to the canvas means ACES + sRGB. Compile what will actually be drawn.
+    const rtProbe = new WebGLRenderTarget(4, 4, { type: HalfFloatType });
+    const targets: (WebGLRenderTarget | null)[] = post ? [rtProbe] : [null, rtProbe];
+    for (const on of [true, false]) {
+      gateLights(on);
+      for (const rt of targets) {
+        renderer.setRenderTarget(rt);
+        try {
+          renderer.compile(scene, camera);
+        } catch (e) {
+          errors.report('compilation', e);
+        }
+      }
+      renderer.setRenderTarget(null);
+      loading.stage('shaders', on ? 0.08 : 0.12, 'Compilation des shaders');
+      await nextPaint();
     }
-    hidden.forEach((c) => (c.visible = false));
+    rtProbe.dispose();
+    gateLights(lightsWere);
+    for (const o of hidden) o.visible = false;
+    const progs = () => (renderer.info.programs ?? []) as unknown as { isReady(): boolean }[];
+    const tc = performance.now();
+    for (;;) {
+      const list = progs();
+      let ready = 0;
+      for (const p of list) if (p.isReady()) ready++;
+      loading.stage('shaders', 0.12 + (0.5 * ready) / Math.max(1, list.length), `Compilation des shaders · ${ready} / ${list.length} programmes`);
+      if (ready >= list.length || performance.now() - tc > 60000) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    timings.programs = progs().length;
   }
+  gateLights();
   loading.stage('shaders', 0.6, 'Premières images');
   await nextPaint();
   for (let i = 0; i < 3; i++) frame();
@@ -1002,6 +1253,34 @@ export async function createGame(deps: GameDeps) {
       return e.tram.state.s;
     },
     setResolution,
+    /** Frame profiler: capture `seconds` of real frames, resolve with percentiles + the slowest frames' breakdown. */
+    profile(seconds = 10): Promise<ReturnType<FrameProfiler['report']>> {
+      prof.start(seconds);
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          prof.stop();
+          resolve(prof.report());
+        }, seconds * 1000);
+      });
+    },
+    profiler: prof,
+    /** Luminance trace of the final image, frame by frame, with the renderer state (see lumtrace.ts). */
+    lumTrace(seconds = 30): Promise<{ state: Record<string, number | string>[]; samples: unknown[] }> {
+      lumTrace ??= new LumTrace(renderer);
+      const lt = lumTrace;
+      lt.start();
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          lt.poll();
+          lt.stop();
+          resolve({ state: lt.state.slice(), samples: lt.samples.slice() });
+        }, seconds * 1000);
+      });
+    },
+    /** Shader programs created so far (must not grow during play once loading is over). */
+    get programCount() {
+      return renderer.info.programs?.length ?? 0;
+    },
     setPostEnabled(on: boolean) {
       postOn = on;
       return !!post && postOn;

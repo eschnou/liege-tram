@@ -9,7 +9,7 @@
  *   ?ao=0 ?bloom=0    disable one effect                 ?mute=1    master volume 0
  */
 import type { QualityTier, WeatherKind } from '../core/contracts.ts';
-import type { MenuSettings } from '../ui/index.ts';
+import type { HudLayout, MenuSettings } from '../ui/index.ts';
 
 const KEY = 'liege-tram.settings.v1';
 
@@ -19,7 +19,14 @@ export interface StoredSettings extends MenuSettings {
   /** Last automatic choice, with the GPU it was measured on. */
   autoQuality?: { tier: QualityTier; gpu: string; at: number };
   camera?: string;
+  /** HUD layout per view class (Tab cycles the current one): inside the tram (cab, saloon) / external cameras. */
+  hudInside: HudLayout;
+  hudOutside: HudLayout;
+  /** Stop index the run starts / restarts from (pause and title menus). */
+  startStop: number;
 }
+
+const LAYOUTS: HudLayout[] = ['full', 'minimal', 'off'];
 
 export const WEATHERS: WeatherKind[] = ['clear', 'partlyCloudy', 'overcast', 'drizzle', 'rain', 'storm', 'fog', 'snow'];
 const TIERS: QualityTier[] = ['quest', 'low', 'medium', 'high', 'ultra'];
@@ -30,8 +37,12 @@ export const DEFAULTS: StoredSettings = {
   weather: 'clear',
   quality: 'high',
   volume: 0.8,
+  bloom: 1,
   assists: { autoDeadman: true, autoStart: true, autoPantograph: true, simplifiedDoors: false },
   qualityPinned: false,
+  hudInside: 'minimal',
+  hudOutside: 'full',
+  startStop: 0,
 };
 
 export function loadSettings(): StoredSettings {
@@ -50,6 +61,10 @@ export function loadSettings(): StoredSettings {
   if (!(s.timeOfDay >= 0 && s.timeOfDay < 24)) s.timeOfDay = DEFAULTS.timeOfDay;
   if (!(s.volume >= 0 && s.volume <= 1)) s.volume = DEFAULTS.volume;
   if (s.mode !== 'drive' && s.mode !== 'ride') s.mode = 'drive';
+  if (!(s.bloom >= 0 && s.bloom <= 2)) s.bloom = 1;
+  if (!LAYOUTS.includes(s.hudInside)) s.hudInside = DEFAULTS.hudInside;
+  if (!LAYOUTS.includes(s.hudOutside)) s.hudOutside = DEFAULTS.hudOutside;
+  if (!(Number.isInteger(s.startStop) && s.startStop >= 0 && s.startStop < 32)) s.startStop = 0;
   return s;
 }
 

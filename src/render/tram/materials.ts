@@ -359,10 +359,14 @@ export function disposeInstanceMaterials(m: InstanceMaterials): void {
   for (const k of Object.keys(m) as (keyof InstanceMaterials)[]) m[k]?.dispose();
 }
 
-/** Shadow-depth material honouring the livery holes (nose glazing), shared by every tram. */
-let depthMat: MeshDepthMaterial | null = null;
-export function liveryDepthMaterial(): MeshDepthMaterial {
-  if (depthMat) return depthMat;
+/**
+ * Shadow-depth material honouring the livery holes (nose glazing), shared by every tram. A separate instance is
+ * used for skinned meshes (cheap variant) so one material does not switch programs between skinned and rigid users.
+ */
+const depthMats: (MeshDepthMaterial | null)[] = [null, null];
+export function liveryDepthMaterial(skinned = false): MeshDepthMaterial {
+  const cached = depthMats[skinned ? 1 : 0];
+  if (cached) return cached;
   const m = new MeshDepthMaterial({ depthPacking: RGBADepthPacking });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = 'varying vec3 vObjPos;\n' + LIV_VERT_DECL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;\n' + LIV_VERT);
@@ -372,6 +376,6 @@ export function liveryDepthMaterial(): MeshDepthMaterial {
       sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n{ LivCode lcD = livDecode(vLivK); if (livDiscard(lcD, vLiv, vObjPos.y)) discard; }');
   };
   m.customProgramCacheKey = () => 'tramLivDepth';
-  depthMat = m;
+  depthMats[skinned ? 1 : 0] = m;
   return m;
 }

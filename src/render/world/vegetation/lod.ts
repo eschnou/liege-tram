@@ -2,7 +2,7 @@
  * Dynamic instance sets for the levels of detail. Each set is an InstancedMesh whose instance list is rebuilt on the
  * CPU when the camera has moved / turned enough (not every frame): trees are tested against distance bands and a
  * widened view cone, and their precomputed matrices + attributes are copied in. The shader cross-fades between the
- * bands with a complementary dither, so the bands overlap by the fade width plus a margin covering the camera motion
+ * bands (coverage-alpha fade with MSAA, complementary dither without, see materials.ts), so the bands overlap by the fade width plus a margin covering the camera motion
  * between two rebuilds.
  */
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, type BufferGeometry, type Material } from 'three';

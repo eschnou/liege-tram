@@ -1,13 +1,13 @@
 /**
- * Entry point of the simulator (index.html). Boot sequence and failure screens; the game itself is in game.ts.
- * URL parameters: see settings.ts.
+ * The simulator's boot (loaded on demand by the landing page, src/landing/main.ts, or directly with URL parameters).
+ * Boot sequence and failure screens; the game itself is in game.ts. URL parameters: see settings.ts.
  */
 import { createGame } from './game.ts';
 import { DEFAULTS, loadSettings, urlOptions } from './settings.ts';
 import { createLoadingScreen, showFatal } from './screens.ts';
 import { ErrorReporter } from './debug.ts';
 
-async function boot(): Promise<void> {
+export async function boot(): Promise<void> {
   const root = document.getElementById('app') ?? document.body;
   const errors = new ErrorReporter(root);
   const loading = createLoadingScreen(root);
@@ -32,4 +32,3 @@ async function boot(): Promise<void> {
   }
 }
 
-void boot();
