@@ -2,12 +2,19 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Simulateur de conduite du tram de Liège, ligne T1 : Gare des Guillemins → Place Saint-Lambert." />
     <title>Tram de Liège — Simulateur</title>
-    <style>html,body{margin:0;height:100%;background:#0b0d10;color:#e8e8e8;font-family:system-ui,sans-serif;overflow:hidden}</style>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0d10; color: #e8e8e8; font-family: system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
+      #app { position: fixed; inset: 0; }
+      noscript { display: grid; place-items: center; height: 100%; }
+    </style>
   </head>
   <body>
     <div id="app"></div>
+    <noscript>Ce simulateur nécessite JavaScript et WebGL 2.</noscript>
     <script type="module" src="/src/app/main.ts"></script>
   </body>
 </html>

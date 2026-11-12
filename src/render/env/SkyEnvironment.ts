@@ -32,7 +32,7 @@ import { Atmosphere, FullscreenPass } from './atmosphere.ts';
 import { adaptation, moonIlluminanceRel, SUN_TOA_LUX, transmittance, visibility, type Adaptation } from './lightModel.ts';
 import { EnvBaker } from './envBaker.ts';
 import { createCloudNoise } from './noise.ts';
-import { Precipitation } from './precipitation.ts';
+import { Precipitation, type PrecipOccluder } from './precipitation.ts';
 import { ShadowRig } from './shadows.ts';
 import { DOME_FRAG, DOME_VERT, ENV_FRAG, FULLSCREEN_VERT, PROBE_FRAG } from './skyShaders.ts';
 import { patchWetness, type WetnessOptions } from './wetness.ts';
@@ -83,6 +83,11 @@ export interface SkyEnvironment {
    * counter-clockwise positive). The app forwards it when the event arrives; without it a random direction is used.
    */
   setStrikeBearing(bearing: number): void;
+  /**
+   * Oriented boxes inside which rain and snow do not fall (the tram's car bodies when the camera is inside the
+   * vehicle). Up to 8; `null` or `[]` clears. Values are copied: call again whenever the boxes move (every frame).
+   */
+  setPrecipitationOccluders(boxes: readonly PrecipOccluder[] | null): void;
   /** Debug/perf numbers. */
   readonly stats: { envUpdates: number; lastEnvMs: number; exposure: number; gain: number; lux: number; visibility: number };
   /** Dev-only hooks (perf breakdown in dev/env.ts). Not part of the stable API. */
@@ -324,9 +329,12 @@ export function createSkyEnvironment(ctx: RenderContext): SkyEnvironment {
     let lumSum = 0;
     for (let i = 0; i < 64; i++) lumSum += 0.2126 * horizon[i * 3] + 0.7152 * horizon[i * 3 + 1] + 0.0722 * horizon[i * 3 + 2];
     // Mean horizon luminance → equivalent illuminance (physical lux) for eye adaptation.
-    skyLuxEqTarget = ((1.5 * Math.PI * (lumSum / 64)) / Math.max(1e-9, probeGainPending)) * SUN_TOA_LUX;
+    const lux = ((1.5 * Math.PI * (lumSum / 64)) / Math.max(1e-9, probeGainPending)) * SUN_TOA_LUX;
+    // a NaN/Inf here would propagate into the exposure and paint the whole frame white: keep the last good values
+    if (Number.isFinite(lux)) skyLuxEqTarget = lux;
+    else for (let i = 0; i < horizon.length; i++) if (!Number.isFinite(horizon[i])) horizon[i] = 0;
     const o = 64 * 4;
-    ambientTarget.setRGB(probeBuf[o], probeBuf[o + 1], probeBuf[o + 2]);
+    if (Number.isFinite(probeBuf[o]) && Number.isFinite(probeBuf[o + 1]) && Number.isFinite(probeBuf[o + 2])) ambientTarget.setRGB(probeBuf[o], probeBuf[o + 1], probeBuf[o + 2]);
     sunCloudTarget = probeBuf[o + 4];
     moonCloudTarget = probeBuf[o + 5];
     if (!Number.isFinite(sunCloudTarget)) sunCloudTarget = 1;
@@ -524,7 +532,8 @@ export function createSkyEnvironment(ctx: RenderContext): SkyEnvironment {
       .multiplyScalar(0.11);
 
     // Exposure.
-    exposure = lerp(exposure, ad.exposure, slow);
+    if (Number.isFinite(ad.exposure)) exposure = lerp(exposure, ad.exposure, slow);
+    if (!Number.isFinite(exposure)) exposure = 1;
     renderer.toneMappingExposure = exposure;
     uniforms.uExposure.value = exposure;
     uniforms.uNight.value = ad.night;
@@ -615,6 +624,10 @@ export function createSkyEnvironment(ctx: RenderContext): SkyEnvironment {
     },
     setStrikeBearing: (b) => {
       strikeBearing = b;
+    },
+    setPrecipitationOccluders(boxes) {
+      rain.setOccluders(boxes);
+      snow.setOccluders(boxes);
     },
     dispose() {
       scene.remove(dome, sunLight, sunLight.target, flashLight, rain.mesh, snow.mesh);

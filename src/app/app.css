@@ -1,0 +1,88 @@
+/* App shell: canvas, loading, notices, summary, errors, dev overlay. Tokens come from src/ui/base.css (.lt-ui). */
+.app-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+.app-ui { position: absolute; inset: 0; pointer-events: none; }
+.app-ui > * { pointer-events: auto; }
+.app-ui > .lt-hud, .app-ui > .app-notice, .app-ui > .app-hint { pointer-events: none; }
+
+/* ── loading ── */
+.app-loading {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  background: radial-gradient(ellipse at 50% 35%, #1b2533 0%, #0b0d10 70%);
+  transition: opacity 0.5s ease;
+}
+.app-loading.out { opacity: 0; pointer-events: none; }
+.ld-card { width: min(34em, 86vw); display: grid; gap: 1.1em; }
+.ld-head { display: flex; align-items: center; gap: 1em; }
+.ld-head h1 { margin: 0; font-size: 2em; font-weight: 650; letter-spacing: -0.01em; }
+.ld-head p { margin: 0.2em 0 0; color: var(--ink-dim); }
+.ld-bar { height: 0.45em; border-radius: 9em; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.ld-fill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #e8434b, #ff8a5c); transition: width 0.25s ease; }
+.ld-row { display: flex; justify-content: space-between; font-weight: 600; }
+.ld-pct { color: var(--ink-dim); }
+.ld-detail { min-height: 1.3em; color: var(--ink-faint); font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── fatal ── */
+.app-fatal { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 1.2em; background: rgba(5, 7, 10, 0.92); }
+.ft-card { width: min(44em, 100%); }
+.ft-card h1 { margin: 0; font-size: 1.7em; }
+.ft-msg { margin: 0; color: var(--ink-dim); }
+.ft-detail { margin: 0; max-height: 14em; overflow: auto; font-size: 0.78em; padding: 0.8em; border-radius: 0.6em; background: rgba(0, 0, 0, 0.4); color: #ffb4b4; white-space: pre-wrap; }
+.ft-foot { display: flex; justify-content: flex-end; }
+
+/* ── notice (camera / weather / time) ── */
+.app-notice { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); z-index: 30; opacity: 0; transition: opacity 0.25s ease; }
+.app-notice.on { opacity: 1; }
+.nt-box { display: grid; justify-items: center; gap: 0.15em; padding: 0.6em 1.2em; }
+.nt-box b { font-size: 1.15em; font-weight: 650; }
+.nt-box small { color: var(--ink-dim); font-size: 0.75em; letter-spacing: 0.12em; text-transform: uppercase; }
+
+/* ── start hint ── */
+.app-hint { position: absolute; left: 50%; bottom: 31%; transform: translateX(-50%); z-index: 25; width: min(46em, 92vw); opacity: 0; transition: opacity 0.4s ease; }
+.app-hint.on { opacity: 1; }
+.hn-box { padding: 0.8em 1.1em; line-height: 1.7; text-align: center; }
+
+/* ── end-of-run summary ── */
+.app-summary { position: absolute; inset: 0; z-index: 45; display: none; place-items: center; padding: 1.2em; background: radial-gradient(ellipse at 50% 40%, rgba(6, 10, 16, 0.35), rgba(4, 7, 11, 0.75)); }
+.app-summary.open { display: grid; animation: lt-fade 0.3s; }
+.sm-card { width: min(54em, 100%); }
+.sm-total { margin-left: auto; display: grid; justify-items: end; }
+.sm-total b { font-size: 2.6em; font-weight: 700; line-height: 1; }
+.sm-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.8em; }
+.sm-tile { display: grid; gap: 0.3em; padding: 0.9em 1.1em; border-radius: 0.9em; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--hairline); }
+.sm-tile h3 { margin: 0; }
+.sm-tile b { font-size: 1.35em; font-weight: 650; }
+.sm-tile small { color: var(--ink-dim); }
+.sm-stops { display: flex; flex-wrap: wrap; gap: 0.45em; }
+.sm-stops span { display: inline-flex; gap: 0.5em; align-items: baseline; padding: 0.35em 0.7em; border-radius: 99px; font-size: 0.85em; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--hairline); }
+.sm-stops span em { font-style: normal; font-weight: 650; }
+.sm-stops .ok em { color: var(--ok); }
+.sm-stops .mid em { color: var(--warn); }
+.sm-stops .bad em { color: var(--danger); }
+.sm-pax { color: var(--ink-dim); }
+@media (max-width: 760px) { .sm-grid { grid-template-columns: 1fr; } }
+
+/* ── errors ── */
+.app-errbadge {
+  all: unset; position: absolute; right: 0.8em; bottom: 0.8em; z-index: 90; cursor: pointer; padding: 0.35em 0.8em; border-radius: 99px;
+  font: 600 12px ui-sans-serif, system-ui, sans-serif; color: #fff; background: rgba(200, 30, 40, 0.85); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+.app-errbadge[hidden] { display: none; }
+.app-errlist {
+  position: absolute; right: 0.8em; bottom: 3em; z-index: 90; width: min(40em, 90vw); max-height: 50vh; overflow: auto; padding: 0.6em;
+  border-radius: 0.6em; background: rgba(12, 14, 18, 0.94); border: 1px solid rgba(255, 82, 82, 0.5); font: 11px ui-monospace, Menlo, monospace; color: #f2d4d4;
+}
+.app-errlist[hidden] { display: none; }
+.app-errlist b { color: #ff8a8a; }
+.app-errlist pre { margin: 0.2em 0 0.6em; white-space: pre-wrap; }
+
+/* ── dev overlay (?debug=1, F3) ── */
+.app-debug {
+  position: absolute; left: 0.6em; bottom: 0.6em; z-index: 80; display: grid; gap: 0.4em; padding: 0.5em; max-width: min(46em, 96vw);
+  border-radius: 0.5em; background: rgba(8, 10, 14, 0.72); color: #dfe6ee; font: 11px/1.35 ui-monospace, Menlo, monospace; pointer-events: none;
+}
+.app-debug[hidden] { display: none; }
+.app-debug pre { margin: 0; white-space: pre-wrap; }
+.app-debug table { border-collapse: collapse; }
+.app-debug th, .app-debug td { padding: 0 0.6em 0 0; text-align: right; }
+.app-debug th:first-child, .app-debug td:first-child { text-align: left; }
+.app-debug tr.failed td, .app-debug tr.disabled td { color: #ff7a7a; }

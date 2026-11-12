@@ -65,6 +65,11 @@ export interface CreateWorldOptions {
   parts?: string[];
   /** Extra factories not on disk (sandboxes, tests), built after the named parts. */
   extraParts?: Record<string, WorldPartFactory>;
+  /**
+   * Progress hook (loading screens): awaited before each part starts (`info` = null, `done` parts finished so far) and
+   * after it finished (`info` = its record). Return a promise (e.g. one animation frame) to let the page repaint.
+   */
+  onPart?: (name: string, done: number, total: number, info: WorldPartInfo | null) => void | Promise<void>;
 }
 
 function describe(e: unknown): string {
@@ -101,7 +106,10 @@ export async function createWorld(build: WorldBuildContext, opts: CreateWorldOpt
   const infos: WorldPartInfo[] = [];
   const names = opts.parts ?? availableParts().filter((n) => n !== 'massing');
 
+  const total = names.length + Object.keys(opts.extraParts ?? {}).length;
+  let done = 0;
   const add = async (name: string, load: () => Promise<WorldPartFactory>) => {
+    await opts.onPart?.(name, done, total, null);
     const info: WorldPartInfo = { name, status: 'ok', buildMs: 0, updateMs: 0, triangles: 0, drawCalls: 0, shadowDrawCalls: 0, part: null };
     infos.push(info);
     const t0 = nowMs();
@@ -117,6 +125,8 @@ export async function createWorld(build: WorldBuildContext, opts: CreateWorldOpt
       console.error(`[world] part "${name}" failed to build and is disabled:`, e);
     }
     info.buildMs = nowMs() - t0;
+    done++;
+    await opts.onPart?.(name, done, total, info);
   };
 
   for (const name of names) {

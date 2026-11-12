@@ -317,23 +317,27 @@ export function instanceMaterials(
   const cheap = q.tier === 'quest';
   const black = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.08, roughness: 0.36, clearcoat: cheap ? 0 : 1, clearcoatRoughness: 0.04, side: DoubleSide });
   patch(black, { door: true, lamp: true, livery: true }, U);
+  // Tinted body-side glazing. opacity = 1 - visible transmission (premultiplied blend, see patch()): ~35 % here.
+  // The side windows still read dark from outside because the saloon is far darker than the street, but from a
+  // window seat the city is visible (0.9 = 10 % transmission made the outside look like night).
   const glass = new MeshStandardMaterial({
     color: 0x050607,
     metalness: 0,
     roughness: 0.04,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.65,
     side: DoubleSide,
     depthWrite: false,
     envMapIntensity: 1.0,
   });
   patch(glass, { door: true, glass: true, livmask: true }, U);
+  // Laminated windscreen: ≥ 75 % visible transmission (EU minimum for windscreens); 0.4 (60 %) made noon look like dusk.
   const screen = new MeshStandardMaterial({
     color: 0x0b0e0f,
     metalness: 0,
     roughness: 0.03,
     transparent: true,
-    opacity: 0.4,
+    opacity: 0.18,
     side: DoubleSide,
     depthWrite: false,
     envMapIntensity: 0.55,

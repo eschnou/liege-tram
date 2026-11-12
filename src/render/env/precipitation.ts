@@ -1,5 +1,6 @@
 import {
   Color,
+  Matrix4,
   Float32BufferAttribute,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
@@ -28,6 +29,12 @@ uniform float uViewportH;
 uniform float uTime;
 uniform vec3 uAmbient;
 uniform float uLightning;
+// Occluders: oriented boxes (world → box-local matrices, half extents) inside which nothing falls, e.g. the tram's
+// car bodies while the camera is in the cab or the saloon (the windscreen-drops effect shows the rain there).
+#define MAX_OCC 8
+uniform int uOccN;
+uniform mat4 uOcc[MAX_OCC];
+uniform vec3 uOccHalf[MAX_OCC];
 varying float vAlpha;
 varying vec2 vQuad;
 varying vec3 vLight;
@@ -40,6 +47,14 @@ void main() {
   wp.z += cos(uTime * (0.7 + aSeed.w * 0.8) + ph * 1.7) * 0.35;
 #endif
   vec3 tail = wp - uVelRel * uShutter * (0.6 + 0.8 * aSeed.w);
+  for (int i = 0; i < MAX_OCC; i++) {
+    if (i >= uOccN) break;
+    vec3 lh = (uOcc[i] * vec4(wp, 1.0)).xyz;
+    vec3 lt = (uOcc[i] * vec4(tail, 1.0)).xyz;
+    if (all(lessThan(abs(lh), uOccHalf[i])) || all(lessThan(abs(lt), uOccHalf[i]))) {
+      gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vAlpha = 0.0; vLight = vec3(0.0); return;
+    }
+  }
   vec4 vh = viewMatrix * vec4(wp, 1.0);
   vec4 vt = viewMatrix * vec4(tail, 1.0);
   vQuad = position.xy;
@@ -93,6 +108,15 @@ void main() {
 }
 `;
 
+export const MAX_OCCLUDERS = 8;
+
+export interface PrecipOccluder {
+  /** Inverse of the box's world matrix (world → box-local, box centred on its origin). */
+  inv: Matrix4;
+  /** Half extents in box-local metres. */
+  half: Vector3;
+}
+
 export interface PrecipOptions {
   kind: 'rain' | 'snow';
   maxCount: number;
@@ -138,6 +162,9 @@ export class Precipitation {
       uTime: shared.uTime,
       uAmbient: shared.uAmbient,
       uLightning: shared.uLightning,
+      uOccN: { value: 0 },
+      uOcc: { value: Array.from({ length: MAX_OCCLUDERS }, () => new Matrix4()) },
+      uOccHalf: { value: Array.from({ length: MAX_OCCLUDERS }, () => new Vector3()) },
     };
     this.u = opts.lit ? { ...UniformsUtils.clone(UniformsLib.lights), ...base } : base;
     const mat = new ShaderMaterial({
@@ -174,6 +201,18 @@ export class Precipitation {
     (this.u.uCam.value as Vector3).copy(camPos);
     (this.u.uVelRel.value as Vector3).copy(this.vel).sub(camVel);
     this.u.uViewportH.value = viewportH;
+  }
+
+  /** World-space oriented boxes where nothing falls (see shader). `inv` = box world matrix inverse. */
+  setOccluders(boxes: readonly PrecipOccluder[] | null): void {
+    const n = boxes ? Math.min(MAX_OCCLUDERS, boxes.length) : 0;
+    this.u.uOccN.value = n;
+    const m = this.u.uOcc.value as Matrix4[];
+    const h = this.u.uOccHalf.value as Vector3[];
+    for (let i = 0; i < n; i++) {
+      m[i].copy(boxes![i].inv);
+      h[i].copy(boxes![i].half);
+    }
   }
 
   dispose(): void {

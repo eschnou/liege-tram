@@ -2,7 +2,7 @@
  * Windscreen water and wipers. A CPU "time since wiped" grid (128×64, metric windscreen space: 2.9 m × 1.75 m)
  * is uploaded as a texture; the windscreen shader (materials.ts, TRAM_RAIN) spawns procedural drops whose
  * appearance threshold is that age, so water accumulates with env.rain and is cleared exactly where the blades
- * swept. One large wiper (photos: pivot low right of centre, parked leaning toward the left pillar), blade geometry
+ * swept. One large wiper (photos: pivot low right of centre, parked upright along the right-hand pillar), blade geometry
  * projected onto the curved, raked glass every frame (no allocation).
  */
 import { BufferAttribute, BufferGeometry, DataTexture, DynamicDrawUsage, Group, type Material, Mesh, Vector3 } from 'three';
@@ -13,7 +13,14 @@ const GW = 128, GH = 64;
 const MW = 2.9, MH = 1.75; // metric extent of the wipe map
 const MAX_AGE = 40; // "rain-seconds" encoded in the texture
 const CENTER = 1.45;
-const PARK = 0.88; // parked leaning toward the tram's right-hand pillar (photos)
+// Photos (docs/reference/photos/ref14.jpg, ref2.jpg): ONE wiper, pivot on the bottom edge right of centre (u ≈ 2.0 m,
+// seen from the driver's seat; on the left of a photo taken from the front), parked almost upright alongside the
+// right-hand pillar so it stays out of the driver's line of sight; it sweeps leftwards across the driver's field.
+// (A single straight arm + blade: the pivot sits a little closer to the pillar than on the real car so that the
+// straight blade hugs the pillar the way the real cranked arm does.)
+const PIVOT_U = 2.2;
+const PARK = 0.3; // rad from vertical, toward the right-hand pillar
+const OUT = -1.32; // end of the stroke, toward the left
 
 interface Wiper {
   pivot: [number, number]; // metric (u, v)
@@ -67,7 +74,7 @@ export class RainScreen {
       this.vCum[i] = i === 0 ? 0 : this.vCum[i - 1] + pt.distanceTo(prev);
       prev = pt;
     }
-    this.wipers = [{ pivot: [CENTER - 0.3, -0.02], r0: 0.1, r1: 1.2, out: -0.9, park: PARK, a: PARK, pa: PARK }];
+    this.wipers = [{ pivot: [PIVOT_U, -0.02], r0: 0.1, r1: 1.12, out: OUT, park: PARK, a: PARK, pa: PARK }];
     for (const w of this.wipers) {
       const A = new Float32Array(GW * GH), R = new Float32Array(GW * GH);
       for (let j = 0; j < GH; j++)
