@@ -340,17 +340,25 @@ export function collectTrees(build: WorldBuildContext, variants: number, quest: 
 
     const y = ground.heightAt(x, z);
     // lamp proximity (lamp heads ~8 m; light reaches a crown within ~12 m)
+    // Packed as `azimuthBin + proximity` (bin 0..15 of the direction tree -> strongest lamp, proximity < 1): the shaders
+    // recover the lamp's side so only leaves facing and close to it get the warm fill (see FRAG_LIGHT_EXTRA).
     let lamp = 0;
+    let lampAz = 0;
     {
       const gx = Math.floor(x / 20), gz = Math.floor(z / 20);
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         for (const li of lampGrid.get(`${gx + dx},${gz + dz}`) ?? []) {
           const l = lamps[li];
           const d = Math.hypot(l.pos[0] - x, l.pos[2] - z);
-          lamp = Math.max(lamp, clamp(1 - (d - w * 0.3) / 12, 0, 1));
+          const pr = clamp(1 - (d - w * 0.3) / 12, 0, 1);
+          if (pr > lamp) {
+            lamp = pr;
+            lampAz = Math.atan2(l.pos[2] - z, l.pos[0] - x);
+          }
         }
       }
     }
+    if (lamp > 0) lamp = (Math.floor((((lampAz / (Math.PI * 2)) % 1) + 1) % 1 * 16) % 16) + Math.min(lamp, 0.999);
     if (archId === 'sapling' && !t.synthetic && (!inGreen || cd < 15)) flags |= FLAG_STAKED;
     if (!inGreen && !t.synthetic && cd > 2.5) flags |= FLAG_PIT;
 

@@ -155,6 +155,27 @@ describe('Environment', () => {
     expect(env.state.streetLights).toBe(true);
   });
 
+  it('street lights are on at 21:36 in June rain (dark scene), off at noon in a storm, and on by civil dusk in every weather', () => {
+    for (const weather of ['rain', 'storm', 'fog', 'snow'] as const) {
+      const env = new Environment({ dayOfYear: 172, timeOfDay: 12, weather });
+      env.setTime(12);
+      expect(env.state.streetLights).toBe(false); // heavy overcast at noon: still bright enough
+      env.setTime(21.6); // jump (setTime), sun ~2 degrees above the horizon
+      if (weather === 'rain' || weather === 'storm') expect(env.state.streetLights).toBe(true);
+      // civil dusk: sun below -6 degrees, every weather
+      for (const w of ['clear', 'rain', 'storm', 'fog', 'snow'] as const) {
+        const e2 = new Environment({ dayOfYear: 172, timeOfDay: 12, weather: w });
+        e2.setTime(23.2);
+        expect(e2.state.sunElevation).toBeLessThan((-6 * Math.PI) / 180);
+        expect(e2.state.streetLights).toBe(true);
+      }
+    }
+    // stepping through the evening in rain: on before the clear-sky switch-on time and well before sunset + 20 min
+    const env = new Environment({ dayOfYear: 172, timeOfDay: 21, weather: 'rain', timeScale: 60 });
+    while (!env.state.streetLights) env.step(0.5);
+    expect(env.state.timeOfDay).toBeLessThan(21.6);
+  });
+
   it('windows: few lit at noon, many in the evening, few at 4 am', () => {
     const env = new Environment({ dayOfYear: 355 });
     env.setTime(12);

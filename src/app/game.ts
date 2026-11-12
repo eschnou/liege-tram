@@ -42,6 +42,7 @@ import { chooseTier, gpuInfo } from './quality.ts';
 import { createHint, createNotice, createSummary, nextPaint, showFatal, type LoadingScreen, type RunSummary } from './screens.ts';
 import { saveSettings, WEATHERS, type StoredSettings, type UrlOptions } from './settings.ts';
 import { createSoundscape } from './soundscape.ts';
+import { createPlaceHints } from './placeHints.ts';
 import { FrameProfiler } from './profiler.ts';
 import { LumTrace } from './lumtrace.ts';
 
@@ -510,6 +511,8 @@ export async function createGame(deps: GameDeps) {
     summary.hide();
     menu.hide();
     sim.restart(startStation);
+    place.reset();
+    schedAcc = 1; // new LineService: refresh the HUD timetable on the next frame
     life?.followPlayer();
     const e = sim.entry;
     if (!settings.assists.autoStart) {
@@ -736,42 +739,54 @@ export async function createGame(deps: GameDeps) {
   };
   const nextStation = { name: '', distance: 0 };
   const schedule: HudSchedule = {
-    arrivalIn: 0, arrivalClock: '', deviation: 0, atPlatform: false, departureIn: 0, departureClock: '', departurePermitted: false, exchanging: false, doorsOpen: false, upcoming: [],
+    arrivalIn: 0, arrivalClock: '', deviation: 0, punctual: true, onTimeTolerance: 30, atPlatform: false, departureIn: 0, departureClock: '',
+    minDwellRemaining: 0, departurePermitted: false, departBlocker: 'none', doorsOpen: false, upcoming: [],
   };
   const upcomingPool = Array.from({ length: 4 }, () => ({ name: '', clock: '' }));
   let schedAcc = 1;
-  /** Timetable for the HUD, from the line service's timetable (refreshed 4× per second). */
+  /**
+   * Timetable for the HUD, straight from `sim.line.view` (refreshed 4× per second). `sim.line` is re-read on every call:
+   * `sim.restart()` creates a new LineService. Clock labels = time of day now + seconds from now.
+   */
   function updateSchedule(dt: number): HudSchedule | undefined {
     const lv = sim.line.view;
-    const entries = sim.line.timetable?.entries;
-    if (!lv.hasNextStop || !entries) return undefined;
+    if (!lv.hasNextStop) return undefined;
     schedAcc += dt;
     if (schedAcc < 0.25) return schedule;
     schedAcc = 0;
-    const idx = lv.nextStop.index;
-    const e = entries[idx];
-    if (!e) return undefined;
-    const now = lv.serviceTime;
-    const clockAt = (sec: number) => hhmm(env.state.timeOfDay + ((sec - now) * Math.max(1e-6, env.timeScale || 1)) / 3600);
-    schedule.arrivalIn = e.arrive - now;
-    schedule.arrivalClock = clockAt(e.arrive);
+    const scale = Math.max(1e-6, env.timeScale || 1);
+    const clockIn = (sec: number) => hhmm(env.state.timeOfDay + (sec * scale) / 3600);
+    const ns = lv.nextStop;
+    schedule.arrivalIn = ns.arrivalIn;
+    schedule.arrivalClock = clockIn(ns.arrivalIn);
     schedule.deviation = lv.scheduleDeviation;
-    schedule.atPlatform = lv.phase === 'atStation';
-    schedule.departureIn = e.depart - now;
-    schedule.departureClock = clockAt(e.depart);
-    schedule.departurePermitted = sim.line.canDepart;
-    schedule.exchanging = sim.line.exchanging;
+    schedule.punctual = lv.punctual;
+    schedule.onTimeTolerance = lv.onTimeTolerance;
+    schedule.atPlatform = lv.atPlatform;
+    schedule.departureIn = lv.departIn;
+    schedule.departureClock = clockIn(lv.departIn);
+    schedule.minDwellRemaining = lv.minDwellRemaining;
+    schedule.departurePermitted = lv.departPermitted;
+    schedule.departBlocker = lv.departBlocker;
     const p = sim.player.state;
-    const doors = lv.nextStop.side === 'left' ? p.doorsLeft : p.doorsRight;
+    const doors = ns.side === 'left' ? p.doorsLeft : p.doorsRight;
     schedule.doorsOpen = doors.phase !== 'closed';
     schedule.upcoming.length = 0;
-    for (let k = 1; k <= upcomingPool.length && idx + k < entries.length; k++) {
+    for (let k = 1; k <= upcomingPool.length && k < lv.upcomingCount; k++) {
+      const row = lv.upcoming[k];
       const u = upcomingPool[k - 1];
-      u.name = lineStops[idx + k]?.name ?? '';
-      u.clock = clockAt(entries[idx + k].arrive);
+      u.name = row.name;
+      u.clock = clockIn(row.arriveIn);
       schedule.upcoming.push(u);
     }
     return schedule;
+  }
+  const place = createPlaceHints(data);
+  /** A simulation system (city life...) that threw was removed by the sim: show it once in the error badge and the console. */
+  let failuresReported = 0;
+  function reportSimFailures(): void {
+    const f = sim.systemFailures;
+    while (failuresReported < f.length) errors.report('simulation : système retiré', f[failuresReported++]);
   }
   const audioFrame: AudioFrame = {
     tram: sim.player.state,
@@ -929,6 +944,7 @@ export async function createGame(deps: GameDeps) {
     }
     if (state === 'running' || state === 'summary') {
       guard.run('simulation', () => sim.update(dt, ctl));
+      reportSimFailures();
     } else {
       // paused / title: the clock stands still but weather transitions still play
       const ts = env.timeScale;
@@ -1010,6 +1026,9 @@ export async function createGame(deps: GameDeps) {
       audioFrame.controls = controls;
       audioFrame.surface = track.surfaceAt(Math.max(0, noseS - 5));
       audioFrame.curvature = smp.curvature;
+      const hint = place.update(dt, smp.pos[0], smp.pos[2], smp.tangent[0], smp.tangent[2]);
+      audioFrame.openness = hint.openness;
+      audioFrame.greenery = hint.greenery;
       if (state !== 'paused') {
         guard.run('audio', () => audio!.update(dt, audioFrame));
         guard.run('sons de la ville', () => soundscape?.update(dt, camera.position));
@@ -1129,7 +1148,10 @@ export async function createGame(deps: GameDeps) {
           `ligne ${lv.phase} · arrêt ${lv.hasNextStop ? `${lv.nextStop.name} ${lv.nextStop.distance.toFixed(0)} m` : '—'} · écart ${lv.scheduleDeviation.toFixed(0)} s · score ${sim.line.score.total}`,
           `env ${hhmm(env.state.timeOfDay)} j${env.state.dayOfYear} ${env.state.weather} · jour ${env.state.daylight.toFixed(2)} · pluie ${env.state.rain.toFixed(2)} · expo ${sky.stats.exposure.toFixed(2)} · ${Math.round(sky.stats.lux)} lx`,
           ls ? `ville: ${life!.vehicles.count} véh · ${life!.pedestrians.count} piétons · tick ${ls.tickMs.toFixed(2)} ms` : 'ville: désactivée',
+          audio ? `lieu: ouverture ${(audioFrame.openness ?? 0).toFixed(2)} · verdure ${(audioFrame.greenery ?? 0).toFixed(2)}` : '',
           guard.failed.size ? `désactivés: ${[...guard.failed].join(', ')}` : '',
+          `watchdog IA: ${sim.watchdogInterventions} intervention${sim.watchdogInterventions > 1 ? 's' : ''}${sim.watchdogInterventions ? ' (!)' : ''}`,
+          sim.systemFailures.length ? `SYSTÈMES RETIRÉS (${sim.systemFailures.length}):\n${sim.systemFailures.map((e) => ' ! ' + (e instanceof Error ? `${e.name}: ${e.message}` : String(e))).join('\n')}` : '',
         ].join('\n');
       },
       parts: () => world.parts.map((p) => ({ name: p.name, status: p.status, buildMs: p.buildMs, updateMs: p.updateMs, triangles: p.triangles, drawCalls: p.drawCalls, shadowDrawCalls: p.shadowDrawCalls, error: p.error })),

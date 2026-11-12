@@ -20,21 +20,29 @@ export interface HudView {
   schedule?: HudSchedule;
 }
 
+/** Why the tram may not leave yet (mirror of the line service's `DepartBlocker`; first applicable reason). */
+export type HudDepartBlocker = 'none' | 'doors' | 'exchange' | 'minDwell' | 'schedule';
+
+/** Timetable data, straight from the line service's `view` (all "in" values are seconds from now). */
 export interface HudSchedule {
   /** Seconds until the scheduled arrival at the next stop (negative = overdue), and its clock time. */
   arrivalIn: number;
   arrivalClock: string;
-  /** Schedule deviation, seconds, positive = late. */
+  /** Schedule deviation, seconds, positive = late; `punctual` = within `onTimeTolerance` (the service's own verdict). */
   deviation: number;
-  /** Standing at a platform: seconds until the scheduled departure (negative = overdue), its clock time. */
+  punctual: boolean;
+  onTimeTolerance: number;
+  /** Standing at a platform: the departure fields below apply. */
   atPlatform: boolean;
+  /** Seconds until the scheduled departure (negative = overdue), its clock time. */
   departureIn: number;
   departureClock: string;
-  /** Leaving is allowed now (exchange over, minimum dwell and timetable satisfied). */
+  /** Seconds the doors must still stay open at least. */
+  minDwellRemaining: number;
+  /** Leaving is allowed now; otherwise `departBlocker` says why. */
   departurePermitted: boolean;
-  /** Passengers still boarding / alighting. */
-  exchanging: boolean;
-  /** Doors are still open / released. */
+  departBlocker: HudDepartBlocker;
+  /** Platform-side doors are open / released. */
   doorsOpen: boolean;
   /** Remaining stops after the next one (full layout strip), at most a few. */
   upcoming: { name: string; clock: string }[];

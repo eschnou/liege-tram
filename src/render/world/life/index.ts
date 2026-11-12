@@ -923,6 +923,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
             ps.umb[s] = umbrellaColour(PB.seed[i]);
             ps.dogS[s] = 0.88 + 0.22 * hash01(PB.seed[i], 40);
           }
+          // core phase = one FULL gait cycle (two steps) per stride, the same convention as cycleLength() / the figure poses (fract(ph), fract(ph + 0.5)); only the initial value is taken from it, afterwards the renderer integrates its own clock
           ps.phase[s] = PB.phase[i];
           ps.dogPhase[s] = hash01(id, 3);
           ps.dist[s] = 0;

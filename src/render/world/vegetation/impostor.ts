@@ -16,7 +16,7 @@ import {
 } from 'three';
 import type { TreeSet } from './placement.ts';
 import type { TreeModel } from './treegen.ts';
-import { GLSL_FRAG_COMMON, NPHENO, setupCoverageFade, VEG_LIGHTS_FRAGMENT_BEGIN, type VegShared } from './materials.ts';
+import { GLSL_FRAG_COMMON, GLSL_LAMP_FILL, NPHENO, setupCoverageFade, VEG_LIGHTS_FRAGMENT_BEGIN, type VegShared } from './materials.ts';
 import { PHENOS, ARCHETYPES } from './species.ts';
 
 export const VIEWS = 8;
@@ -231,6 +231,7 @@ varying vec3 vImpN;
 varying float vFadeIn;
 varying vec3 vWPos;
 varying float vBaseY;
+varying vec3 vOrigin;
 varying float vInstRand;
 varying float vLamp;
 varying vec2 vQ;
@@ -275,6 +276,7 @@ vec3 impWorld = centre + right * (q.x * box.x * sxz) + upv * (q.y * box.x * sy);
 vImpN = vec3(q.x * 0.9, q.y * 0.75 + 0.15, 0.55);
 vWPos = impWorld;
 vBaseY = impO.y;
+vOrigin = impO;
 vInstRand = aInst.y;
 vLamp = aInst.z;
 vPheno = int(aInst.x + 0.5);
@@ -302,10 +304,12 @@ varying vec3 vImpN;
 varying float vFadeIn;
 varying vec3 vWPos;
 varying float vBaseY;
+varying vec3 vOrigin;
 varying float vInstRand;
 varying float vLamp;
 varying vec2 vQ;
 flat varying int vPheno;
+${GLSL_LAMP_FILL}
 /** One baked view: albedo, shade, leaf flag (out) and alpha (returned). */
 float impSample(vec2 uv, vec2 gdx, vec2 gdy, float boost, vec4 ph, out vec3 alb, out float shade, out float leaf) {
   vec4 tl = textureGrad(uImpLeaf, uv, gdx, gdy);
@@ -396,9 +400,10 @@ vec3 nonPerturbedNormal = normal;
     float back = pow(max(dot(Vw, uSunDir), 0.0), 4.0);
     outgoingLight += diffuseColor.rgb * RECIPROCAL_PI * uSunColor * 0.8 * back * vAo * smoothstep(-0.05, 0.05, uSunDir.y);
   }
-  float hRel = vWPos.y - vBaseY;
-  float lampH = (1.0 - smoothstep(6.0, 11.0, hRel)) * smoothstep(0.5, 3.0, hRel);
-  outgoingLight += diffuseColor.rgb * RECIPROCAL_PI * vec3(1.0, 0.72, 0.46) * (uLampGain * 6.0) * vLamp * uStreetLights * lampH;
+  if (uStreetLights > 0.001 && vLamp > 0.0) {
+    vec3 lwn = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+    outgoingLight += vegLampFill(vLamp, vOrigin, vWPos, lwn, diffuseColor.rgb, uLampGain * 0.8) * uStreetLights;
+  }
 }
 #include <opaque_fragment>`);
   };

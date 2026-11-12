@@ -291,30 +291,41 @@ export function createHud(root: HTMLElement, opts: HudOptions = {}): Hud {
       return;
     }
     if (sc.atPlatform) {
-      if (sc.departurePermitted && sc.departureIn <= 0) {
-        setSchedTxt(sc.doorsOpen ? 'Départ ! Fermez les portes' : 'Départ !');
-        schedK('go');
-      } else if (sc.exchanging && sc.departureIn <= 0) {
-        setSchedTxt('Échange des voyageurs…');
-        schedK('wait');
-      } else {
-        setSchedTxt(`Départ dans ${mmss(sc.departureIn)} · ${sc.departureClock}`);
-        schedK(sc.departureIn < 10 && !sc.exchanging && sc.doorsOpen ? 'soon' : 'wait');
+      switch (sc.departBlocker) {
+        case 'none':
+          setSchedTxt(sc.doorsOpen ? 'Départ ! Fermez les portes' : 'Départ !');
+          schedK('go');
+          break;
+        case 'doors':
+          setSchedTxt(sc.doorsOpen ? 'Échange voyageurs en cours' : 'Libérez les portes côté quai');
+          schedK('wait');
+          break;
+        case 'exchange':
+          setSchedTxt('Échange voyageurs en cours');
+          schedK('wait');
+          break;
+        case 'minDwell':
+          setSchedTxt(`Portes ouvertes encore ${mmss(Math.ceil(sc.minDwellRemaining))}`);
+          schedK('wait');
+          break;
+        default:
+          setSchedTxt(`Départ dans ${mmss(Math.ceil(sc.departureIn))} · ${sc.departureClock}`);
+          schedK(sc.departureIn < 10 ? 'soon' : 'wait');
       }
     } else {
       setSchedTxt(sc.arrivalIn >= 0 ? `Arrivée prévue dans ${mmss(sc.arrivalIn)} · ${sc.arrivalClock}` : `Arrivée prévue à ${sc.arrivalClock}`);
       schedK('run');
     }
     const d = sc.deviation;
-    if (d > 30) {
-      setDevTxt(`+${mmss(d)} retard`);
-      devK('late');
-    } else if (d < -30) {
-      setDevTxt(`${mmss(d)} d’avance`);
-      devK('early');
-    } else {
+    if (sc.punctual) {
       setDevTxt('à l’heure');
       devK('ok');
+    } else if (d > 0) {
+      setDevTxt(`+${mmss(d)} retard`);
+      devK('late');
+    } else {
+      setDevTxt(`${mmss(d)} d’avance`);
+      devK('early');
     }
     const key = sc.upcoming.map((u) => u.name + u.clock).join('|');
     if (key !== lastTt) {

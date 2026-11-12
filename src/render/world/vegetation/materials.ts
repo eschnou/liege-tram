@@ -118,6 +118,7 @@ varying float vLamp;
 varying vec2 vVegUv;
 varying vec3 vWPos;
 varying float vBaseY;
+varying vec3 vOrigin;
 flat varying int vPheno;
 flat varying int vCell;
 `;
@@ -162,6 +163,7 @@ vPheno = int(aInst.x + 0.5);
 vCell = int(aInst.w + 0.5);
 vVegUv = uv;
 vBaseY = vegOrigin.y;
+vOrigin = vegOrigin;
 `;
 
 const VERT_COLLAPSE = /* glsl */ `
@@ -218,6 +220,34 @@ vec3 vegBark(int p, vec3 bt) {
 }
 `;
 
+/**
+ * Street-lamp fill for foliage (stands in for the real lamp lights, which foliage ignores, see below). `lampPacked` =
+ * azimuthBin + proximity (placement.ts), `origin` the tree's world position, `wnW` the leaf's world normal.
+ * A point source at ~7.5 m height on the lamp's side of the tree: irradiance falls with the square of the distance, is
+ * capped well below what the lamp puts on the ground under it (a mast, 56 cd at 9 m: ~0.7), only leaves that face it and
+ * are within ~12 m of it receive anything, the colour is warm and the leaf albedo is desaturated (sodium/LED light on
+ * green reads grey-warm, never lime). Returns outgoing radiance to add.
+ */
+export const GLSL_LAMP_FILL = /* glsl */ `
+vec3 vegLampFill(float lampPacked, vec3 origin, vec3 wPos, vec3 wnW, vec3 albedo, float gain) {
+  float lk = floor(lampPacked);
+  float prox = lampPacked - lk;
+  if (prox <= 0.0) return vec3(0.0);
+  float az = (lk + 0.5) * (6.2831853 / 16.0);
+  float dT = 2.5 + (1.0 - prox) * 12.0; // tree centre -> lamp, horizontal
+  vec3 lampPos = vec3(origin.x + cos(az) * dT, origin.y + 7.5, origin.z + sin(az) * dT);
+  vec3 Lv = lampPos - wPos;
+  float d2 = max(dot(Lv, Lv), 4.0);
+  vec3 Ld = Lv * inversesqrt(d2);
+  float facing = 0.12 + 0.88 * max(dot(wnW, Ld), 0.0); // translucent leaves keep a little from behind
+  float reach = 1.0 - smoothstep(8.0, 12.5, sqrt(d2));
+  float E = min(0.7, 18.0 / d2) * gain * facing * reach;
+  float lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  vec3 alb = mix(vec3(lum), albedo, 0.35);
+  return alb * RECIPROCAL_PI * vec3(1.0, 0.8, 0.6) * E;
+}
+`;
+
 const FRAG_PARS = /* glsl */ `
 varying float vKind;
 varying float vAo;
@@ -229,9 +259,11 @@ varying float vLamp;
 varying vec2 vVegUv;
 varying vec3 vWPos;
 varying float vBaseY;
+varying vec3 vOrigin;
 flat varying int vPheno;
 flat varying int vCell;
 ${GLSL_FRAG_COMMON}
+${GLSL_LAMP_FILL}
 `;
 
 /** Albedo + alpha. Defines vegAlb, vegA, vegLeaf, vegRough, vegSnow. */
@@ -361,10 +393,7 @@ const FRAG_LIGHT_EXTRA = /* glsl */ `
     float wrap = max(-dot(wn, uSunDir), 0.0);
     outgoingLight += diffuseColor.rgb * RECIPROCAL_PI * uSunColor * (0.9 * back + 0.35 * wrap) * vAo * vegLeaf * smoothstep(-0.05, 0.05, uSunDir.y);
   }
-  float hRel = vWPos.y - vBaseY;
-  float lampH = (1.0 - smoothstep(6.0, 11.0, hRel)) * smoothstep(0.5, 3.0, hRel);
-  float down = 0.45 + 0.55 * max(0.0, -wn.y);
-  outgoingLight += diffuseColor.rgb * RECIPROCAL_PI * vec3(1.0, 0.72, 0.46) * (uLampGain * 9.0) * vLamp * uStreetLights * lampH * down;
+  if (uStreetLights > 0.001 && vLamp > 0.0) outgoingLight += vegLampFill(vLamp, vOrigin, vWPos, wn, diffuseColor.rgb, uLampGain) * uStreetLights;
 }
 `;
 

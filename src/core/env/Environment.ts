@@ -34,6 +34,8 @@ const K_WASH = 1 / 600; // rail contamination washed off by heavy rain
 const K_SOIL = 1 / 172800; // rail re-contaminates over ~2 dry days
 const LUX_ON = 55;
 const LUX_OFF = 110;
+/** End of civil twilight: street lighting is on in every weather below this solar elevation (rad). */
+const CIVIL_DUSK = (-6 * Math.PI) / 180;
 
 // Fraction of homes with someone awake who wants light, by hour (index 0..24).
 const OCCUPANCY = [0.18, 0.1, 0.06, 0.05, 0.05, 0.08, 0.25, 0.42, 0.36, 0.26, 0.24, 0.24, 0.26, 0.26, 0.25, 0.27, 0.33, 0.45, 0.6, 0.7, 0.72, 0.7, 0.56, 0.36, 0.18];
@@ -412,10 +414,17 @@ export class Environment {
     s.daylight = daylightLevel(s.sunElevation, s.cloudCover, s.rain, s.fog, s.snow);
     const lux = naturalIlluminance(L);
     this.illuminance = lux;
-    // Photocell with hysteresis; on a discontinuous jump (setTime) use the midpoint.
-    if (jump) s.streetLights = lux < Math.sqrt(LUX_ON * LUX_OFF);
-    else if (s.streetLights && lux > LUX_OFF) s.streetLights = false;
-    else if (!s.streetLights && lux < LUX_ON) s.streetLights = true;
+    // Photocell with hysteresis; on a discontinuous jump (setTime) use the midpoint. Real cells read the (shaded, vertical)
+    // street-level light and the perceived gloom of a heavy overcast / rain / fog is far darker than the horizontal lux
+    // suggests, so the thresholds rise with the weather: lamps come on up to ~8x brighter (≈25 min before sunset in a June
+    // downpour), and are in every case on by the end of civil twilight (sun below -6°).
+    const gloom = clamp01(Math.pow(s.cloudCover, 2) * (0.55 + 0.45 * Math.max(s.rain, s.fog)) + 0.6 * Math.min(1, s.snow) + 0.5 * Math.min(1, s.fog));
+    const onLux = LUX_ON * (1 + 7 * gloom);
+    const offLux = LUX_OFF * (1 + 7 * gloom);
+    if (s.sunElevation < CIVIL_DUSK) s.streetLights = true;
+    else if (jump) s.streetLights = lux < Math.sqrt(onLux * offLux);
+    else if (s.streetLights && lux > offLux) s.streetLights = false;
+    else if (!s.streetLights && lux < onLux) s.streetLights = true;
 
     // Windows: occupancy over the day × need for artificial light.
     const h = s.timeOfDay;
