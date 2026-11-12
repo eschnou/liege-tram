@@ -38,6 +38,29 @@ export const PedFlag = {
   Alone: 16,
 } as const;
 
+/** Stride length (one full gait cycle = left + right step), metres, at the reference walking speed of 1.3 m/s. */
+const STRIDE_REF: readonly number[] = [
+  1.4, // adult
+  0.9, // child
+  1.15, // elderly
+  1.4, // jogger (scaled up with speed below)
+  1.35, // dog walker
+  1.3, // pram pusher
+  1.4, // wheelchair (wheel turns, no gait)
+  1.3, // suitcase
+  1.4, // student
+];
+
+/**
+ * Walk-cycle convention (`PedestrianBuffers.phase`): 1.0 is one full gait cycle = two steps (left + right foot).
+ * Phase advances by `distance / strideLength(kind, speed)`: 1.4 m for an adult at 1.3 m/s, shorter for children and elderly,
+ * growing with speed (about 2.0 m at 3 m/s, 2.7 m at 5 m/s when running).
+ */
+export function strideLength(kind: number, speed: number): number {
+  const r = Math.max(0.35, speed) / 1.3;
+  return (STRIDE_REF[kind] ?? 1.4) * Math.pow(r, 0.45);
+}
+
 export const PATH_CAP = 56;
 
 export const Purpose = { Wander: 0, Platform: 1, BusStop: 2, Shop: 3, Park: 4, Leave: 5, Alight: 6 } as const;

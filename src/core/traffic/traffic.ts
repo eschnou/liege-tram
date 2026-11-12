@@ -6,11 +6,11 @@
 import { Poly, hyp, wrapAngle } from '../life/geom.ts';
 import type { Pose2 } from '../life/geom.ts';
 import { Rng } from '../life/rng.ts';
-import { trafficFactor, wetFactors } from '../life/density.ts';
+import { CLASS_DENSITY, CLASS_FACTOR_EXP, trafficFactor, wetFactors } from '../life/density.ts';
 import { RoadNetwork } from './network.ts';
-import { EntryType, Light, Turn } from './types.ts';
+import { EntryType, Light, TRAFFIC_CLASS_COUNT, Turn } from './types.ts';
 import type { DirEdge, Lane, LaneEntry, TramZone } from './types.ts';
-import { Incident, KIND_SPECS, Vehicle, VehicleFlag, VehicleKind } from './vehicle.ts';
+import { Incident, KIND_SPECS, Vehicle, VehicleFlag, VehicleKind, wantsHeadlights } from './vehicle.ts';
 
 /** What traffic needs to know about each running tram, refreshed every tick. */
 export interface TramRef {
@@ -32,6 +32,8 @@ export interface TrafficEnv {
   wetness: number;
   daylight: number;
   fog: number;
+  snow: number;
+  streetLights: boolean;
 }
 
 export interface TrafficOptions {
@@ -50,6 +52,8 @@ export interface TrafficStats {
   exited: number;
   /** vehicles removed by the stuck watchdog */
   unstuck: number;
+  /** vehicles removed because they had held up a tram for too long (deadlock breaker, see TramInteraction) */
+  evicted: number;
   meanSpeed: number;
   stopped: number;
   incidents: number;
@@ -67,7 +71,7 @@ export class Traffic {
   readonly pool: Vehicle[] = [];
   /** active vehicles, packed */
   readonly active: Vehicle[] = [];
-  readonly stats: TrafficStats = { active: 0, target: 0, spawned: 0, despawned: 0, exited: 0, unstuck: 0, meanSpeed: 0, stopped: 0, incidents: 0, busStops: 0 };
+  readonly stats: TrafficStats = { active: 0, target: 0, spawned: 0, despawned: 0, exited: 0, unstuck: 0, evicted: 0, meanSpeed: 0, stopped: 0, incidents: 0, busStops: 0 };
   /** hook: evaluates a tram zone (set by life/index to consult the signal system) */
   zoneState: ZoneStateFn = () => undefined;
   trams: readonly TramRef[] = [];
@@ -76,10 +80,14 @@ export class Traffic {
   private free: Vehicle[] = [];
   private touched: Lane[] = [];
   private tickIndex = 0;
-  private env: TrafficEnv = { time: 0, focusX: 0, focusZ: 0, timeOfDay: 12, weekday: 2, rain: 0, wetness: 0, daylight: 1, fog: 0 };
+  private env: TrafficEnv = { time: 0, focusX: 0, focusZ: 0, timeOfDay: 12, weekday: 2, rain: 0, wetness: 0, daylight: 1, fog: 0, snow: 0, streetLights: false };
   private wet = { speed: 1, gap: 1, decel: 1 };
   private nextId = 1;
   private targetCount = 0;
+  /** lane metres, target and actual vehicle counts per traffic class inside the disc */
+  private readonly classLen = new Float64Array(TRAFFIC_CLASS_COUNT);
+  private readonly classTarget = new Float64Array(TRAFFIC_CLASS_COUNT);
+  private readonly classCount = new Int32Array(TRAFFIC_CLASS_COUNT);
   private lengthTimer = 0;
   private laneLength = 0;
   private spawnBudget = 0;
@@ -106,7 +114,7 @@ export class Traffic {
     for (const l of this.touched) l.vehs.length = 0;
     this.touched.length = 0;
     this.free = this.pool.slice();
-    this.stats.spawned = this.stats.despawned = this.stats.exited = this.stats.unstuck = 0;
+    this.stats.spawned = this.stats.despawned = this.stats.exited = this.stats.unstuck = this.stats.evicted = 0;
     this.stats.incidents = 0;
     this.nextId = 1;
     this.tickIndex = 0;
@@ -119,13 +127,108 @@ export class Traffic {
     this.time = env.time;
     this.trams = trams;
     this.wet = wetFactors(env.rain, env.wetness);
-    this.laneLength = this.net.laneLengthWithin(env.focusX, env.focusZ, this.opts.radius);
+    this.refreshLaneLength();
     this.lengthTimer = 4;
-    const factor = trafficFactor(env.timeOfDay, env.weekday);
-    this.targetCount = Math.min(this.opts.maxVehicles, Math.round((this.laneLength / 1000) * 8 * factor * this.opts.density));
+    this.computeTargets();
     this.initialFill = true;
-    for (let i = 0; i < this.targetCount * 4 && this.active.length < this.targetCount; i++) this.spawnRandom(true);
+    this.seedQueues();
+    this.countClasses();
+    for (let i = 0; i < this.targetCount * 4 && this.active.length < this.targetCount; i++) {
+      const c = this.pickDeficitClass();
+      if (c < 0) break;
+      this.spawnPlatoon(true, c);
+      this.countClasses();
+    }
     this.initialFill = false;
+  }
+
+  /** Target counts per class from the lane length in the disc, the time of day and the density option; scaled down to the budget. */
+  private computeTargets(): void {
+    const env = this.env;
+    const factor = trafficFactor(env.timeOfDay, env.weekday);
+    let total = 0;
+    for (let c = 0; c < TRAFFIC_CLASS_COUNT; c++) {
+      const t = (this.classLen[c] / 1000) * CLASS_DENSITY[c] * Math.pow(factor, CLASS_FACTOR_EXP[c]) * this.opts.density;
+      this.classTarget[c] = t;
+      total += t;
+    }
+    const cap = this.opts.maxVehicles;
+    if (total > cap) {
+      const k = cap / total;
+      for (let c = 0; c < TRAFFIC_CLASS_COUNT; c++) this.classTarget[c] *= k;
+      total = cap;
+    }
+    this.targetCount = Math.round(total);
+  }
+
+  private refreshLaneLength(): void {
+    this.net.laneLengthByClass(this.env.focusX, this.env.focusZ, this.opts.radius, this.classLen);
+  }
+
+  private countClasses(): void {
+    const cc = this.classCount;
+    cc.fill(0);
+    const act = this.active;
+    for (let i = 0; i < act.length; i++) {
+      const l = act[i].lane;
+      const e = l.edge ?? l.fromLane?.edge ?? null;
+      if (e !== null) cc[e.cls]++;
+    }
+  }
+
+  /** Random class chosen with probability proportional to its shortfall against the target, -1 when every class is full. */
+  private pickDeficitClass(): number {
+    let sum = 0;
+    for (let c = 0; c < TRAFFIC_CLASS_COUNT; c++) {
+      const d = this.classTarget[c] - this.classCount[c];
+      if (d > 0.5) sum += d;
+    }
+    if (sum <= 0) return -1;
+    let r = this.rng.next() * sum;
+    for (let c = 0; c < TRAFFIC_CLASS_COUNT; c++) {
+      const d = this.classTarget[c] - this.classCount[c];
+      if (d > 0.5) {
+        r -= d;
+        if (r <= 0) return c;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Rush-hour queues at the start: stationary vehicles lined up behind the stop line of every approach that is red now.
+   * Length grows with the traffic factor and the road class; the disc then fills with moving traffic around them.
+   */
+  private seedQueues(): void {
+    const env = this.env;
+    const R = this.opts.radius * 0.9;
+    const factor = trafficFactor(env.timeOfDay, env.weekday) * this.opts.density;
+    if (factor < 0.2) return;
+    const nodes = this.net.nodes;
+    const rng = this.rng;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const sig = n.signal;
+      if (sig === null) continue;
+      if (hyp(n.x - env.focusX, n.z - env.focusZ) > R) continue;
+      for (let k = 0; k < n.in.length; k++) {
+        const e = n.in[k];
+        if (!e.car || e.cls < 2 || sig.light(e.group, env.time) !== Light.Red) continue;
+        const base = e.cls >= 3 ? 7 : 3;
+        for (let li = 0; li < e.lanes.length; li++) {
+          const lane = e.lanes[li];
+          const want = Math.round(base * factor * rng.range(0.35, 1.3));
+          let s = lane.length - 1.6;
+          for (let q = 0; q < want; q++) {
+            const kind = this.kindFor(lane, rng);
+            if (KIND_SPECS[kind].bike) continue;
+            if (!this.spawnOn(lane, kind, s, 0, false, 0.6)) break;
+            s -= KIND_SPECS[kind].length + 1.4 + rng.range(0, 1.2);
+            if (s < 12) break;
+          }
+        }
+      }
+    }
   }
 
   // ───────────────────────── tick ─────────────────────────
@@ -631,7 +734,7 @@ export class Traffic {
     // flags
     let f = v.flags & (VehicleFlag.Siren);
     if (v.a < -0.6 || (v.v < 0.35 && v.why !== 0)) f |= VehicleFlag.Brake;
-    if (this.env.daylight < 0.35 || this.env.rain > 0.5 || this.env.fog > 0.3 || v.emergency) f |= VehicleFlag.Headlights;
+    if (wantsHeadlights(v.kind, v.colour, this.env.daylight, this.env.streetLights, this.env.rain, this.env.snow, this.env.fog)) f |= VehicleFlag.Headlights;
     if (v.emergency) f |= VehicleFlag.Siren;
     if (v.hold > this.time || v.frozenUntil > this.time) f |= VehicleFlag.Hazard | VehicleFlag.Stopped;
     const lane = v.lane;
@@ -713,29 +816,38 @@ export class Traffic {
         act.pop();
       }
     }
-    // target count
+    // target counts per class
     this.lengthTimer -= dt;
     if (this.lengthTimer <= 0) {
       this.lengthTimer = 4;
-      this.laneLength = this.net.laneLengthWithin(env.focusX, env.focusZ, R);
+      this.refreshLaneLength();
     }
-    const perKm = 8.0;
-    const factor = trafficFactor(env.timeOfDay, env.weekday);
-    this.targetCount = Math.min(this.opts.maxVehicles, Math.round((this.laneLength / 1000) * perKm * factor * this.opts.density));
-    // slow trim by despawning far vehicles when over target
-    this.spawnBudget += dt * 3.5;
+    this.computeTargets();
+    this.countClasses();
+    // spawn platoons at the edge of the disc where a class is short of its target
+    this.spawnBudget += dt * 8;
     let n = 0;
     while (act.length < this.targetCount && this.spawnBudget >= 1 && n++ < 6) {
-      this.spawnBudget -= 1;
-      this.spawnRandom(true);
+      const c = this.pickDeficitClass();
+      if (c < 0) break;
+      const k = this.spawnPlatoon(false, c);
+      this.spawnBudget -= Math.max(1, k);
+      if (k > 0) this.countClasses();
     }
-    if (this.spawnBudget > 3) this.spawnBudget = 3;
-    if (act.length > this.targetCount + 6) {
-      // thin out: remove the farthest vehicle that is out of any special state
+    if (this.spawnBudget > 4) this.spawnBudget = 4;
+    // over target (a class or the whole): thin out by dropping the farthest vehicle that is out of any special state
+    let overClass = -1;
+    for (let c = 0; c < TRAFFIC_CLASS_COUNT; c++) if (this.classCount[c] > this.classTarget[c] * 1.3 + 4) overClass = c;
+    if (overClass >= 0 || act.length > this.targetCount + 6) {
       let far: Vehicle | null = null;
       let fd = R * 0.7;
       for (let i = 0; i < act.length; i++) {
         const v = act[i];
+        if (overClass >= 0) {
+          const l = v.lane;
+          const e = l.edge ?? l.fromLane?.edge ?? null;
+          if (e === null || e.cls !== overClass) continue;
+        }
         const d = hyp(v.x - env.focusX, v.z - env.focusZ);
         if (d > fd && v.incident === Incident.None && !this.inZone(v)) {
           fd = d;
@@ -750,13 +862,14 @@ export class Traffic {
       }
     }
     // special vehicles
+    const factor = trafficFactor(env.timeOfDay, env.weekday);
     this.emergencyTimer -= dt;
     this.busTimer -= dt;
     if (this.busTimer <= 0 && this.net.busStops.length > 0) {
-      this.busTimer = 25 + this.rng.range(0, 25);
+      this.busTimer = 18 + this.rng.range(0, 20);
       let buses = 0;
       for (const v of act) if (v.kind === VehicleKind.Bus || v.kind === VehicleKind.ArticulatedBus) buses++;
-      const cap = Math.min(6, Math.round(4 * factor * this.opts.density) + 1);
+      const cap = Math.min(8, Math.round(5 * factor * this.opts.density) + 1);
       if (buses < cap) this.spawnRandom(false, this.rng.chance(0.3) ? VehicleKind.ArticulatedBus : VehicleKind.Bus);
     }
     if (this.emergencyTimer <= 0) {
@@ -787,33 +900,77 @@ export class Traffic {
     return VehicleKind.Car;
   }
 
-  /** Spawns one vehicle on a random lane. `anywhere`: anywhere in the disc (initial fill); otherwise in the outer ring. */
-  spawnRandom(anywhere: boolean, forced?: number): Vehicle | null {
+  /**
+   * Spawns one vehicle on a random lane. `anywhere`: anywhere in the disc (initial fill); otherwise in the outer ring.
+   * `cls` restricts the lane to a traffic class (-1: any).
+   */
+  spawnRandom(anywhere: boolean, forced?: number, cls = -1): Vehicle | null {
     const env = this.env;
     const R = this.opts.radius;
     const rng = this.rng;
     for (let tries = 0; tries < 10; tries++) {
-      const ang = rng.range(0, Math.PI * 2);
-      const rad = anywhere && this.initialFill ? R * Math.sqrt(rng.next()) : R * rng.range(0.82, 0.96);
-      const x = env.focusX + Math.cos(ang) * rad;
-      const z = env.focusZ + Math.sin(ang) * rad;
-      const lane = this.net.laneNear(x, z, 20, rng, (l) => {
-        const e = l.edge!;
-        if (forced === VehicleKind.Bus || forced === VehicleKind.ArticulatedBus) return e.car && e.rank >= 4 && e.rank <= 7;
-        if (forced === VehicleKind.Emergency) return e.car && e.rank >= 5;
-        if (e.weight < 1 && !rng.chance(e.weight)) return false;
-        return true;
-      });
+      // best of a few candidate lanes: the emptiest one (fewest vehicles per metre) gets the vehicle, so the ring fills evenly
+      let lane: Lane | null = null;
+      let best = Infinity;
+      const nCand = forced === undefined ? 4 : 1;
+      for (let k = 0; k < nCand; k++) {
+        const ang = rng.range(0, Math.PI * 2);
+        const rad = anywhere && this.initialFill ? R * Math.sqrt(rng.next()) : R * rng.range(0.82, 0.96);
+        const x = env.focusX + Math.cos(ang) * rad;
+        const z = env.focusZ + Math.sin(ang) * rad;
+        const l = this.net.laneNear(x, z, 20, rng, (c) => {
+          const e = c.edge!;
+          if (cls >= 0 && e.cls !== cls) return false;
+          if (forced === VehicleKind.Bus || forced === VehicleKind.ArticulatedBus) return e.car && e.rank >= 4 && e.rank <= 7;
+          if (forced === VehicleKind.Emergency) return e.car && e.rank >= 5;
+          if (e.weight < 1 && !rng.chance(e.weight)) return false;
+          return true;
+        });
+        if (l === null) continue;
+        const occ = (l.vehs.length + 0.3) / l.length;
+        if (occ < best) {
+          best = occ;
+          lane = l;
+        }
+      }
       if (lane === null) continue;
       const kind = this.kindFor(lane, rng, forced);
       if (this.spawnOn(lane, kind, null)) return this.active[this.active.length - 1];
     }
     return null;
   }
+
+  /**
+   * Spawns a platoon (1..4 vehicles, one behind the other at 1-2 s headways) of class `cls`. Returns the number spawned.
+   * Arterials get longer platoons than side streets, so the flow arrives in bunches that the signals then turn into queues.
+   */
+  spawnPlatoon(anywhere: boolean, cls: number): number {
+    const lead = this.spawnRandom(anywhere, undefined, cls);
+    if (lead === null) return 0;
+    const rng = this.rng;
+    const maxN = cls >= 3 ? 4 : cls === 2 ? 3 : 2;
+    const n = 1 + rng.int(maxN);
+    let count = 1;
+    const lane = lead.lane;
+    if (!lane.road || lead.spec.bike) return 1;
+    let sPrev = lead.s - lead.len;
+    for (let i = 1; i < n; i++) {
+      const kind = this.kindFor(lane, rng);
+      const spec = KIND_SPECS[kind];
+      if (spec.bike) break;
+      const gap = 3 + lead.v * rng.range(0.9, 1.8);
+      const s = sPrev - gap;
+      if (s < spec.length + 2) break;
+      if (!this.spawnOn(lane, kind, s, lead.v, false, 2.5)) break;
+      sPrev = s - spec.length;
+      count++;
+    }
+    return count;
+  }
   initialFill = false;
 
   /** Place a vehicle of `kind` on `lane` at s (random free place when s is null). Returns false if there is no room. */
-  spawnOn(lane: Lane, kind: number, sIn: number | null, speed?: number, force = false): boolean {
+  spawnOn(lane: Lane, kind: number, sIn: number | null, speed?: number, force = false, minGap = 7): boolean {
     if (this.free.length === 0 || this.active.length >= this.opts.maxVehicles + 8) return false;
     const spec = KIND_SPECS[kind];
     const len = spec.length;
@@ -828,9 +985,9 @@ export class Traffic {
       }
     }
     if (lane.length - s < len + 8 && sIn === null) return false;
-    for (const o of lane.vehs) if (Math.abs(o.s - s) < (o.len + len) / 2 + 7) return false;
+    for (const o of lane.vehs) if (Math.abs(o.s - s) < (o.len + len) / 2 + minGap) return false;
     // on-lane list may be stale this tick: also check active vehicles on the lane
-    for (const o of this.active) if (o.lane === lane && Math.abs(o.s - s) < (o.len + len) / 2 + 7) return false;
+    for (const o of this.active) if (o.lane === lane && Math.abs(o.s - s) < (o.len + len) / 2 + minGap) return false;
     // not within sight of the focus (visible pop-in) unless filling initially
     const env = this.env;
     const p = this.pose;
@@ -838,6 +995,8 @@ export class Traffic {
     const d = hyp(p.x - env.focusX, p.z - env.focusZ);
     if (!force && !this.initialFill && d < this.opts.radius * 0.7) return false;
     if (!force && this.initialFill && d < 25) return false;
+    // a long lane near the disc can put the vehicle well outside it: it would be recycled at once
+    if (!force && d > this.opts.radius * 1.05) return false;
     const v = this.free.pop()!;
     v.active = true;
     v.id = this.nextId++;
@@ -994,6 +1153,24 @@ export class Traffic {
   /** Vehicles standing or arriving on a lane. */
   vehiclesOn(lane: Lane): Vehicle[] {
     return lane.vehs;
+  }
+
+  /**
+   * Removes a vehicle that has blocked a tram for too long (a deadlock between the tram and a queue standing on its crossing that
+   * no driver could resolve). Returns false when it is not active.
+   */
+  evict(v: Vehicle): boolean {
+    const act = this.active;
+    const i = act.indexOf(v);
+    if (i < 0) return false;
+    const lv = v.lane.vehs;
+    const j = lv.indexOf(v);
+    if (j >= 0) lv.splice(j, 1);
+    this.release(v, true);
+    act[i] = act[act.length - 1];
+    act.pop();
+    this.stats.evicted++;
+    return true;
   }
 
   getVehicle(id: number): Vehicle | null {

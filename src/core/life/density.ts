@@ -53,3 +53,12 @@ export function wetFactors(rain: number, wetness: number): { speed: number; gap:
   const w = Math.max(wetness, rain * 0.8);
   return { speed: 1 - 0.18 * w - 0.07 * rain, gap: 1 + 0.55 * w, decel: 1 - 0.3 * w };
 }
+
+/**
+ * Vehicles per km of lane (all lanes of a class counted) at traffic factor 1 (rush hour, normal weekday), indexed by `TrafficClass`:
+ * service, local, collector, arterial, primary, cycleway. An urban arterial at rush hour carries ~26 veh/km/lane on average
+ * (free-flowing 18, queues at the signals 100+), a residential street ~5.
+ */
+export const CLASS_DENSITY: readonly number[] = [1.5, 5, 11, 26, 28, 2];
+/** How strongly each class follows the daily curve (factor^exp): arterials swing fully, side streets stay more constant. */
+export const CLASS_FACTOR_EXP: readonly number[] = [0.6, 0.65, 0.8, 1, 1, 0.8];

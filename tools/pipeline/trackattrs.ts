@@ -8,6 +8,7 @@ import type { OsmIndex, Tags } from './osm.ts';
 import type { RoadInternal } from './streets.ts';
 import { slug } from './util.ts';
 import { curvature3, leftNormal, projectS, spacingProfile, tagsAt, tangents, type SegmentTrack } from './tracks.ts';
+import { agreeZones, buildZones, harmoniseProfiles, type ZoneInput } from './speedzones.ts';
 
 type Range<T> = { s0: number; s1: number; v: T };
 
@@ -61,6 +62,21 @@ const MOTOR = /^(motorway|trunk|primary|secondary|tertiary|unclassified|resident
 export interface TrackBuild {
   data: TrackData;
   seg: SegmentTrack;
+  /** raw per-metre inputs of the speed zones (see `refineSpeedLimits`) */
+  speed: ZoneInput;
+}
+
+/** Per-metre cell values (cell g = [g, g+1) m) of a per-point profile. */
+function toGrid<T>(vals: T[], cum: number[], length: number): T[] {
+  const n = Math.max(1, Math.ceil(length));
+  const out: T[] = [];
+  let j = 0;
+  for (let g = 0; g < n; g++) {
+    const s = g + 0.5;
+    while (j < cum.length - 2 && cum[j + 1] <= s) j++;
+    out.push(s - cum[j] > cum[j + 1] - s ? vals[Math.min(vals.length - 1, j + 1)] : vals[j]);
+  }
+  return out;
 }
 
 /** One track's own rail profile (absolute m): DTM every 2 m, trench-filled, robust + smooth. */
@@ -245,21 +261,39 @@ export async function buildTrackData(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIn
   const srR = toRanges(sr, cum, 20, (v, a, b) => (a === undefined && b === undefined ? v : (a ?? b)!)).filter((r) => r.v === 1);
   const streetRunning = srR.map((r) => ({ s0: r2(r.s0), s1: r2(r.s1) }));
 
-  // ── Speed limits: tags (or defaults), capped by curvature (a_lat ≤ 0.9 m/s²).
+  // ── Speed limits: tags (or defaults), capped by curvature (a_lat ≤ 0.9 m/s²). The raw per-metre profile (it mirrors the
+  // per-way OSM tags, so it flip-flops 40/50 every 50-100 m) is cut into realistic zones by `refineSpeedLimits` once both tracks
+  // exist; `speedLimits` below is the unrefined fallback.
   const k = gaussian1D(curvature3(pts, 4).map(Math.abs), 3);
+  const baseKmh: number[] = [];
+  const curveKmh: number[] = [];
   const speeds = pts.map((_, i) => {
     const t = tagAt(i);
     const street = sr[i] === 1;
     let v = maxspeedKmh(t) ?? (street ? 30 : surfVals[i] === 'grass' ? 50 : 40);
+    baseKmh.push(v);
     const R = 1 / Math.max(1e-6, k[i]);
     const cap = Math.sqrt(0.9 * R) * 3.6;
     // Curve limits use the usual tram signboard steps.
-    if (cap < v) v = [10, 15, 20, 25, 30, 40, 50].filter((x) => x <= Math.max(10, cap)).pop()!;
+    curveKmh.push(Infinity);
+    if (cap < v) {
+      v = [10, 15, 20, 25, 30, 40, 50].filter((x) => x <= Math.max(10, cap)).pop()!;
+      curveKmh[i] = v;
+    }
     return v;
   });
   // A limit applies from the start of the curve: take the minimum over the next 10 m.
   const speedsLook = speeds.map((_, i) => Math.min(...speeds.slice(i, Math.min(n, i + 11))));
   const speedLimits = toRanges(speedsLook, cum, 30, (v, a, b) => Math.min(v, a ?? Infinity, b ?? Infinity)).map((r) => ({ s0: r2(r.s0), s1: r2(r.s1), kmh: r.v }));
+  const length = cum[cum.length - 1];
+  const inStreet = (g: number) => streetRunning.some((r) => g + 0.5 >= r.s0 && g + 0.5 <= r.s1);
+  const speed: ZoneInput = {
+    length,
+    base: toGrid(baseKmh, cum, length),
+    curve: toGrid(curveKmh, cum, length),
+    street: Array.from({ length: Math.max(1, Math.ceil(length)) }, (_, g) => (inStreet(g) ? 1 : 0)),
+    platforms: platformExtents(ctx, seg, lineIdx),
+  };
 
   // ── Turnouts: route nodes shared with other tram ways, or tagged railway=switch.
   const wayCount = new Map<number, number>();
@@ -294,7 +328,56 @@ export async function buildTrackData(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIn
   return {
     data: { id: seg.id, points, surfaces, speedLimits, points_s, streetRunning, catenary },
     seg,
+    speed,
   };
+}
+
+/** Platform extents (arc-length ranges) of every stop on a track, as the stations are built below. */
+function platformExtents(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIndex): { s0: number; s1: number }[] {
+  const out: { s0: number; s1: number }[] = [];
+  for (const stop of seg.raw.stops) {
+    if (stop.s < seg.rawS0 - 1 || stop.s > seg.rawS1 + 1) continue;
+    const node = lineIdx.nodes.get(stop.nodeId);
+    if (!node) continue;
+    const pr0 = projectS(seg.pts, seg.cum, ctx.frame.toXZ(node.lat, node.lon));
+    let s0 = pr0.s - 22;
+    let s1 = pr0.s + 22;
+    const pw = stop.platformWay ? lineIdx.ways.get(stop.platformWay) : undefined;
+    if (pw) {
+      const pp = lineIdx.wayXZ(pw, ctx.frame).map((p) => projectS(seg.pts, seg.cum, p, { s0: pr0.s - 150, s1: pr0.s + 150 }));
+      s0 = Math.min(...pp.map((r) => r.s));
+      s1 = Math.max(...pp.map((r) => r.s));
+    }
+    out.push({ s0, s1 });
+  }
+  return out;
+}
+
+/**
+ * Cut the raw speed profiles of the tracks into zones (see speedzones.ts) and store them as `speedLimits`. Where the tracks run
+ * side by side the profiles are first made to agree, so both directions show the same limit at the same place.
+ */
+export function refineSpeedLimits(tracks: TrackBuild[]): void {
+  let maps: [number[], number[]] | null = null;
+  if (tracks.length === 2) {
+    const [a, b] = tracks;
+    const mapOf = (x: TrackBuild, y: TrackBuild): number[] => {
+      const sp = spacingProfile(x.seg.pts, y.seg.pts);
+      const m = toGrid(
+        sp.parallel.map((v, i) => (v ? Math.floor(sp.sb[i]) : -1)),
+        x.seg.cum,
+        x.speed.length,
+      );
+      return m.map((j) => (j >= y.speed.base.length ? y.speed.base.length - 1 : j));
+    };
+    maps = [mapOf(a, b), mapOf(b, a)];
+    harmoniseProfiles(a.speed, b.speed, maps[0], maps[1]);
+  }
+  let zones = tracks.map((t) => buildZones(t.speed));
+  if (maps !== null) zones = agreeZones(zones[0], tracks[0].speed.length, zones[1], tracks[1].speed.length, maps[0], maps[1]);
+  tracks.forEach((t, i) => {
+    t.data.speedLimits = zones[i].map((z) => ({ s0: r2(z.s0), s1: r2(z.s1), kmh: z.kmh }));
+  });
 }
 
 // ───────────── Stations ─────────────

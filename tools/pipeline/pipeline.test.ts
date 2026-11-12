@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Vec2 } from '../../src/core/contracts.ts';
 import { LocalFrame, fromLambert2008, haversine, toLambert2008, toLambert72 } from './geo.ts';
@@ -5,6 +6,7 @@ import { ensureCCW, resample, signedAreaCCW } from './geom.ts';
 import { OsmIndex } from './osm.ts';
 import { curvature3, equaliseSpacing, minRadius, projectS, smoothTrack, spacingProfile, stitchRoute } from './tracks.ts';
 import { cumulative } from './geom.ts';
+import { buildZones, harmoniseProfiles, zoneAt } from './speedzones.ts';
 
 describe('projections', () => {
   // Reference values from the SPW GeometryServer (Utilities/Geometry/GeometryServer/project), 2026-11-12.
@@ -131,5 +133,94 @@ describe('track stitching and smoothing', () => {
     expect(before[0]).toBeGreaterThan(0); // b on the left of a
     expect(spread(after)).toBeLessThan(spread(before) * 0.3);
     expect(Math.abs(after.reduce((x, y) => x + y, 0) / after.length - 3.3)).toBeLessThan(0.05);
+  });
+});
+
+describe('speed-limit zones', () => {
+  const flat = (n: number, v: number) => new Array<number>(n).fill(v);
+  const input = (length: number, base: number[]): import('./speedzones.ts').ZoneInput => ({
+    length,
+    base,
+    curve: flat(length, Infinity),
+    street: flat(length, 0),
+    platforms: [],
+  });
+
+  it('merges 40/50 flip-flops shorter than 150 m into one zone', () => {
+    const base = [...flat(300, 50), ...flat(60, 40), ...flat(90, 50), ...flat(80, 40), ...flat(400, 50)];
+    const z = buildZones(input(base.length, base));
+    expect(z).toEqual([{ s0: 0, s1: base.length, kmh: 50 }]);
+  });
+
+  it('keeps genuinely low limits and curve zones, with a margin before and after the curve', () => {
+    const length = 1000;
+    const curve = flat(length, Infinity);
+    for (let g = 500; g < 540; g++) curve[g] = 20;
+    const base = flat(length, 50);
+    for (let g = 100; g < 160; g++) base[g] = 15; // pedestrian zone / station: stays
+    const z = buildZones({ length, base, curve, street: flat(length, 0), platforms: [] });
+    expect(z.some((q) => q.kmh === 15 && q.s0 <= 100 && q.s1 >= 160)).toBe(true);
+    const c = z.find((q) => q.kmh === 20)!;
+    expect(c).toBeDefined();
+    expect(c.s0).toBeLessThanOrEqual(500 - 10);
+    expect(c.s1).toBeGreaterThanOrEqual(540 + 10);
+    // no zone shorter than 40 m anywhere
+    for (const q of z) expect(q.s1 - q.s0).toBeGreaterThanOrEqual(40);
+  });
+
+  it('keeps boundaries clear of platforms: the lower limit extends over the platform', () => {
+    const length = 1000;
+    const base = [...flat(500, 50), ...flat(500, 30)];
+    const z = buildZones({ length, base, curve: flat(length, Infinity), street: flat(length, 0), platforms: [{ s0: 470, s1: 515 }] });
+    const b = z.find((q) => q.kmh === 30)!;
+    expect(b.s0).toBeLessThanOrEqual(470 - 20 + 1);
+  });
+
+  it('both tracks of a double track agree at the same place', () => {
+    const length = 800;
+    const a = input(length, flat(length, 50));
+    const b = input(length, flat(length, 50));
+    for (let g = 300; g < 380; g++) a.curve[g] = 25;
+    // b runs the other way: cell g of a faces cell length-1-g of b
+    const map = Array.from({ length }, (_, g) => length - 1 - g);
+    harmoniseProfiles(a, b, map, map);
+    const [za, zb] = [buildZones(a), buildZones(b)];
+    for (let g = 0; g < length; g += 5) expect(zoneAt(za, g)).toBe(zoneAt(zb, length - 1 - g));
+    expect(za.some((q) => q.kmh === 25)).toBe(true);
+  });
+
+  it('the generated world has realistic zones: few, none under 40 m, tracks consistent', () => {
+    const file = new URL('../../public/data/world.json', import.meta.url);
+    if (!existsSync(file)) return;
+    const w = JSON.parse(readFileSync(file, 'utf8')) as { tracks: { id: string; points: [number, number, number][]; speedLimits: { s0: number; s1: number; kmh: number }[] }[] };
+    for (const t of w.tracks) {
+      expect(t.speedLimits.length).toBeLessThan(25);
+      for (const z of t.speedLimits) expect(z.s1 - z.s0).toBeGreaterThanOrEqual(40);
+      // no two neighbours with the same limit
+      for (let i = 1; i < t.speedLimits.length; i++) expect(t.speedLimits[i].kmh).not.toBe(t.speedLimits[i - 1].kmh);
+    }
+    const [A, B] = w.tracks;
+    const cum = (t: typeof A) => t.points.reduce<number[]>((c, p, i) => (i === 0 ? [0] : [...c, c[i - 1] + Math.hypot(p[0] - t.points[i - 1][0], p[2] - t.points[i - 1][2])]), []);
+    const cA = cum(A);
+    const cB = cum(B);
+    const lim = (t: typeof A, s: number) => t.speedLimits.find((z) => s >= z.s0 && s < z.s1)?.kmh;
+    let n = 0;
+    let bad = 0;
+    for (let i = 0; i < A.points.length; i += 5) {
+      let best = Infinity;
+      let bj = 0;
+      for (let j = 0; j < B.points.length; j += 2) {
+        const d = Math.hypot(B.points[j][0] - A.points[i][0], B.points[j][2] - A.points[i][2]);
+        if (d < best) {
+          best = d;
+          bj = j;
+        }
+      }
+      if (best > 9) continue;
+      n++;
+      if (lim(A, cA[i]) !== lim(B, cB[bj])) bad++;
+    }
+    expect(n).toBeGreaterThan(300);
+    expect(bad / n).toBeLessThan(0.03);
   });
 });

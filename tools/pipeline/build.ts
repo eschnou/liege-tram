@@ -23,7 +23,7 @@ import { buildLineOverview } from './lineview.ts';
 import { buildSegment, fetchLine } from './routes.ts';
 import { buildAreas, buildFurniture, buildRoads } from './streets.ts';
 import { buildTerrain, fetchOrtho, fillTramWorks, writeTerrain } from './terrain.ts';
-import { buildCrossings, buildStations, buildTrackData, railProfiles } from './trackattrs.ts';
+import { buildCrossings, buildStations, buildTrackData, railProfiles, refineSpeedLimits } from './trackattrs.ts';
 import { minRadius } from './tracks.ts';
 import { buildTrees } from './trees.ts';
 
@@ -120,6 +120,7 @@ console.log(`  ${trees.length} trees`, treeStats);
 
 step('track attributes, stations, crossings');
 const tracks = [await buildTrackData(ctx, seg.out, lineIdx, roads, rails.out), await buildTrackData(ctx, seg.in, lineIdx, roads, rails.in)];
+refineSpeedLimits(tracks);
 const stations = buildStations(ctx, lineIdx, tracks, cfg.from, cfg.to);
 const crossings = buildCrossings(ctx, tracks, roads);
 

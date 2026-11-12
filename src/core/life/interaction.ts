@@ -11,7 +11,11 @@ import type { Pedestrians } from '../peds/peds.ts';
 import { PedState } from '../peds/ped.ts';
 import type { Ped } from '../peds/ped.ts';
 import type { Traffic } from '../traffic/traffic.ts';
+import { Incident } from '../traffic/vehicle.ts';
 import type { Vehicle } from '../traffic/vehicle.ts';
+
+/** Seconds a vehicle may hold a standing tram (nobody able to resolve it) before it is removed. A staged incident lasts ~30 s. */
+const EVICT_AFTER = 30;
 import type { TrackNearest } from '../track/path.ts';
 
 export interface TrackRider {
@@ -68,6 +72,9 @@ export class TramInteraction {
   private readonly traffic: Traffic;
   private readonly peds: Pedestrians;
   private prevHadObstacle = false;
+  /** per tram: id of the standing vehicle that has been holding it, and for how long */
+  private readonly heldBy: number[] = [];
+  private readonly heldFor: number[] = [];
   /** details of the last collision (diagnostics) */
   lastHit = '';
   private tickDt = 0.05;
@@ -103,6 +110,8 @@ export class TramInteraction {
     this.obs.length = 0;
     const s = this.stats;
     s.collisions = s.collisionsCar = s.collisionsPed = s.nearMisses = s.aiCollisions = s.obstacleTicks = s.obstacleEvents = 0;
+    this.heldBy.length = 0;
+    this.heldFor.length = 0;
   }
 
   /** Called every fixed step: hand each driver the nearest obstacle (updated for tram motion since the scan). */
@@ -126,11 +135,44 @@ export class TramInteraction {
     for (const o of this.obs) o.valid = false;
     for (const tv of trams) this.scanTram(tv, time);
     for (const tv of trams) this.collide(tv, time);
+    this.breakDeadlocks(dt, trams);
     const p = this.obs[0];
     const has = p !== undefined && p.valid;
     if (has) this.stats.obstacleTicks++;
     if (has && !this.prevHadObstacle) this.stats.obstacleEvents++;
     this.prevHadObstacle = has;
+  }
+
+  /**
+   * Last resort against a deadlock the road users cannot resolve (a tram standing on the crossing that a queue needs, the
+   * queue's head standing in the tram's way): a vehicle that has held a standing tram for `EVICT_AFTER` seconds drives off
+   * (is removed). Staged incidents are exempt while they last: they end by themselves.
+   */
+  private breakDeadlocks(dt: number, trams: readonly TramView[]): void {
+    for (const tv of trams) {
+      const o = this.obs[tv.index];
+      while (this.heldBy.length <= tv.index) {
+        this.heldBy.push(0);
+        this.heldFor.push(0);
+      }
+      if (o === undefined || !o.valid || o.who !== 1 || Math.abs(tv.v) > 0.3 || o.speed > 0.3) {
+        this.heldBy[tv.index] = 0;
+        this.heldFor[tv.index] = 0;
+        continue;
+      }
+      if (this.heldBy[tv.index] !== o.whoId) {
+        this.heldBy[tv.index] = o.whoId;
+        this.heldFor[tv.index] = 0;
+        continue;
+      }
+      this.heldFor[tv.index] += dt;
+      if (this.heldFor[tv.index] < EVICT_AFTER) continue;
+      const v = this.traffic.getVehicle(o.whoId);
+      this.heldBy[tv.index] = 0;
+      this.heldFor[tv.index] = 0;
+      if (v === null || (v.incident !== Incident.None && v.hold > this.sim.time)) continue;
+      this.traffic.evict(v);
+    }
   }
 
   // ───────────────────────── obstacle scan and evasion ─────────────────────────
@@ -182,14 +224,16 @@ export class TramInteraction {
         }
       }
     }
-    // pedestrians
+    // pedestrians: ahead of the nose and alongside the body (somebody walking beside the rails into the passing tram)
     const pd = this.peds;
     const pa = pd.active;
+    const pcentre = path.sample(Math.max(0, Math.min(path.length, nose + look * 0.5 - tv.length * 0.5))).pos;
+    const preach = reach + tv.length * 0.5;
     for (let i = 0; i < pa.length; i++) {
       const p = pa[i];
-      const dx = p.x - centre[0];
-      const dz = p.z - centre[2];
-      if (dx * dx + dz * dz > reach * reach) continue;
+      const dx = p.x - pcentre[0];
+      const dz = p.z - pcentre[2];
+      if (dx * dx + dz * dz > preach * preach) continue;
       if (p.state === PedState.Boarding || p.state === PedState.Alighting) continue; // at the doors, not in the way
       if (this.tracks.nearest(p.x, p.z, 9) === null) continue;
       this.testPed(tv, path, p, time);
@@ -236,13 +280,14 @@ export class TramInteraction {
   }
 
   private testPed(tv: TramView, path: { nearest: (x: number, z: number, h?: number, w?: number, o?: TrackNearest) => TrackNearest; sample: (s: number) => { pos: [number, number, number]; tangent: [number, number, number] } }, p: Ped, time: number): void {
-    const h = path.nearest(p.x, p.z, this.curNose + this.curLook * 0.5, this.curLook * 0.5 + 30, this.out);
+    const h = path.nearest(p.x, p.z, this.curNose + this.curLook * 0.5 - tv.length * 0.5, this.curLook * 0.5 + 30 + tv.length * 0.5, this.out);
     const ahead = h.s - this.curNose;
-    if (ahead < -1 || ahead > this.curLook + 10) return;
+    if (ahead < -tv.length - 1 || ahead > this.curLook + 10) return;
+    const alongside = ahead < -1;
     const lat = h.lateral;
     const foul = Math.abs(lat) < this.curCorr + 0.1;
     const v = this.curV;
-    if (foul) {
+    if (foul && !alongside) {
       // the driver sees them
       const rear = h.s - 0.3;
       const gap = rear - this.curNose;
@@ -266,7 +311,7 @@ export class TramInteraction {
       p.reactUntil = time + 20;
       return;
     }
-    if (foul && !p.evading && (tta < tReact || ahead < 14 || hearing > 0.9) && v > 0.7 && ahead > -0.5) {
+    if (foul && !p.evading && (alongside || tta < tReact || ahead < 14 || hearing > 0.9) && v > 0.7) {
       this.makeEvade(p, path, h.s, lat, bell);
     } else if (!foul && bell && ahead < 60 && ahead > 0 && Math.abs(lat) < 6 && !p.evading && p.state === PedState.Walking && p.committed === false) {
       // someone walking towards the track hears the bell: they stop at the edge (handled by the crossing rule: tramSafe(bell))

@@ -16,7 +16,7 @@ import { Poly, hyp, offsetRight, segIntersect, smoothPolyline, wrapAngle, distTo
 import { GAUGE_HALF_WIDTH } from '../life/trackIndex.ts';
 import type { TrackIndex } from '../life/trackIndex.ts';
 import { Rng } from '../life/rng.ts';
-import { EntryType, Light, Turn } from './types.ts';
+import { EntryType, Light, TrafficClass, Turn } from './types.ts';
 import type { BusStop, DirEdge, Lane, LaneEntry, Movement, Node, NodeSignal, PedZone, TramZone } from './types.ts';
 
 export const CAR_KINDS = new Set([
@@ -31,6 +31,19 @@ const DEFAULT_KMH: Record<string, number> = {
   motorway: 80, trunk: 70, primary: 50, secondary: 50, tertiary: 50, motorway_link: 50, trunk_link: 50, primary_link: 40, secondary_link: 40,
   tertiary_link: 40, unclassified: 30, residential: 30, living_street: 15, service: 20, cycleway: 20,
 };
+
+const ARTERIAL_NAME = /^(boulevard|avenue|quai|pont)\b/i;
+
+/** Function of a road for traffic purposes. OSM tags undersell the city-centre boulevards (residential/tertiary, 1-3 lanes, 50 km/h). */
+export function classifyEdge(road: RoadData, rank: number, kmh: number, nLanes: number, isBike: boolean): number {
+  if (isBike) return TrafficClass.Cycleway;
+  if (rank >= 7) return TrafficClass.Primary;
+  if (rank >= 5) return TrafficClass.Arterial;
+  const named = ARTERIAL_NAME.test(road.name ?? '');
+  if (rank === 4) return kmh >= 50 || named ? TrafficClass.Arterial : TrafficClass.Collector;
+  if (rank === 3) return named && kmh >= 40 ? TrafficClass.Arterial : kmh >= 50 || nLanes >= 2 ? TrafficClass.Collector : TrafficClass.Local;
+  return TrafficClass.Service;
+}
 
 class Signal implements NodeSignal {
   readonly cycle: number;
@@ -300,11 +313,12 @@ export class RoadNetwork {
     const pts = seg.map((p) => [p.x, p.z]);
     const [sx, sz] = smoothPolyline(pts, 3);
     const weight = isBike ? 1 : road.kind === 'service' ? 0.25 : rank >= 6 ? 1.6 : rank >= 5 ? 1.3 : 1;
+    const cls = classifyEdge(road, rank, kmh, nLanes, isBike);
     const make = (a: Node, b: Node, xs: number[], zs: number[], raw: RV[]): DirEdge => {
       const L = new Poly(xs, zs).length;
       const e: DirEdge = {
         id: this.edges.length, road, rank, from: a, to: b, lanes: [], length: L, width, oneway, car: !isBike, rev: null, speed, weight,
-        ex: 0, ez: -1, sx: 0, sz: -1, group: 0, narrow: !isBike && width < 4.8, parkOff, lane0Off: 0,
+        ex: 0, ez: -1, sx: 0, sz: -1, group: 0, narrow: !isBike && width < 4.8, parkOff, lane0Off: 0, cls,
       };
       this.edges.push(e);
       a.out.push(e);
@@ -774,6 +788,30 @@ export class RoadNetwork {
       return lane;
     }
     return null;
+  }
+
+  /** Approximate lane length (m, all lanes) within r of (x,z) split by traffic class into `out` (TRAFFIC_CLASS_COUNT entries). */
+  laneLengthByClass(x: number, z: number, r: number, out: Float64Array): void {
+    out.fill(0);
+    const r2 = r * r;
+    const c = this.laneGrid.cell;
+    const ix0 = Math.floor((x - r) / c);
+    const ix1 = Math.floor((x + r) / c);
+    const iz0 = Math.floor((z - r) / c);
+    const iz1 = Math.floor((z + r) / c);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const l = this.laneGrid.cellList(ix, iz);
+        if (l === undefined) continue;
+        const cx = (ix + 0.5) * c - x;
+        const cz = (iz + 0.5) * c - z;
+        if (cx * cx + cz * cz >= r2) continue;
+        for (let i = 0; i < l.length; i++) {
+          const lane = this.laneById.get(l[i]);
+          if (lane !== undefined && lane.edge !== null) out[lane.edge.cls] += 15;
+        }
+      }
+    }
   }
 
   /** Approximate road length (m of lane centreline, all lanes) within r of (x,z). */

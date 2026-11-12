@@ -8,6 +8,8 @@ import { makeLifeTestWorld } from './fixtures.ts';
 import { createCityLife, Incident, PedState, VehicleKind } from './index.ts';
 import type { CityLife } from './index.ts';
 import type { Pedestrians } from '../peds/peds.ts';
+import { strideLength, PedKind } from '../peds/ped.ts';
+import { wantsHeadlights } from '../traffic/vehicle.ts';
 
 const REAL = 'public/data/world.json';
 
@@ -155,9 +157,21 @@ describe('road traffic', () => {
   it('wet roads: slower and longer gaps', () => {
     const dry = setup({ hour: 12, pedDensity: 0, seed: 3, ai: false });
     const wet = setup({ hour: 12, pedDensity: 0, seed: 3, ai: false, rain: 0.8 });
-    run(dry.sim, 120);
-    run(wet.sim, 120);
-    expect(wet.life.stats.vehicles.meanSpeed).toBeLessThan(dry.life.stats.vehicles.meanSpeed + 0.01);
+    // mean speed of the vehicles that are moving, averaged over the run (queues at the lights are the same in both)
+    const avg = (t: ReturnType<typeof setup>): number => {
+      let sum = 0;
+      let n = 0;
+      run(t.sim, 120, () => {
+        for (const v of t.life.debug.traffic.active) {
+          if (v.v > 2) {
+            sum += v.v;
+            n++;
+          }
+        }
+      });
+      return sum / Math.max(1, n);
+    };
+    expect(avg(wet)).toBeLessThan(avg(dry));
   });
 });
 
@@ -317,6 +331,73 @@ describe('determinism and buffers', () => {
   });
 });
 
+
+describe('city-life details', () => {
+  it('walk phase advances one full gait cycle (two steps) per stride: 1.4 m for an adult at 1.3 m/s', () => {
+    expect(strideLength(PedKind.Adult, 1.3)).toBeCloseTo(1.4, 2);
+    expect(strideLength(PedKind.Child, 1.3)).toBeLessThan(strideLength(PedKind.Adult, 1.3) * 0.75);
+    expect(strideLength(PedKind.Elderly, 1.3)).toBeLessThan(strideLength(PedKind.Adult, 1.3));
+    expect(strideLength(PedKind.Adult, 3.0)).toBeGreaterThan(1.9);
+    expect(strideLength(PedKind.Adult, 5.0)).toBeGreaterThan(strideLength(PedKind.Adult, 3.0));
+    expect(strideLength(PedKind.Jogger, 3.0)).toBeGreaterThan(strideLength(PedKind.Adult, 1.3) * 1.3);
+    // in the simulation: the phase gained by walking adults matches distance / stride
+    const { sim, life } = setup({ hour: 12, seed: 3, vehDensity: 0, incidentRate: 0 });
+    run(sim, 10);
+    const p = life.pedestrians;
+    const pos = new Map<number, [number, number, number]>();
+    for (let i = 0; i < p.count; i++) if (p.kind[i] === PedKind.Adult && p.state[i] === PedState.Walking) pos.set(p.id[i], [p.x[i], p.z[i], p.phase[i]]);
+    run(sim, 3);
+    let checked = 0;
+    for (let i = 0; i < p.count; i++) {
+      const q = pos.get(p.id[i]);
+      if (q === undefined || p.state[i] !== PedState.Walking || p.speed[i] < 1.0) continue;
+      const dist = Math.hypot(p.x[i] - q[0], p.z[i] - q[1]);
+      if (dist < 2.5 || dist > 6) continue; // roughly straight walkers
+      let dph = p.phase[i] - q[2];
+      dph -= Math.floor(dph);
+      const expected = (dist / strideLength(PedKind.Adult, p.speed[i])) % 1;
+      const err = Math.min(Math.abs(dph - expected), 1 - Math.abs(dph - expected));
+      expect(err).toBeLessThan(0.3);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it('headlights: buses and emergency vehicles always, everybody from dusk (street lights) and in rain/fog/snow, drivers vary at twilight', () => {
+    const K = VehicleKind;
+    expect(wantsHeadlights(K.Bus, 1, 1, false, 0, 0, 0)).toBe(true);
+    expect(wantsHeadlights(K.Emergency, 1, 1, false, 0, 0, 0)).toBe(true);
+    expect(wantsHeadlights(K.Car, 12345, 1, false, 0, 0, 0)).toBe(false);
+    expect(wantsHeadlights(K.Car, 12345, 0.5, true, 0, 0, 0)).toBe(true);
+    expect(wantsHeadlights(K.Car, 12345, 0.05, false, 0, 0, 0)).toBe(true);
+    expect(wantsHeadlights(K.Car, 12345, 1, false, 0.4, 0, 0)).toBe(true);
+    expect(wantsHeadlights(K.Car, 12345, 1, false, 0, 0, 0.3)).toBe(true);
+    expect(wantsHeadlights(K.Car, 12345, 1, false, 0, 0.3, 0)).toBe(true);
+    let on = 0;
+    for (let i = 0; i < 200; i++) if (wantsHeadlights(K.Car, (i * 2654435761) >>> 0, 0.5, false, 0, 0, 0)) on++;
+    expect(on).toBeGreaterThan(40);
+    expect(on).toBeLessThan(160);
+  });
+
+  it('a summer evening at 22:00 (street lights on): cars in the buffers have their headlights on', () => {
+    const world = makeLifeTestWorld({});
+    const env = createStubEnv({ timeOfDay: 22, dayOfYear: 172, daylight: 0.4, streetLights: true } as Partial<EnvState>);
+    const sim = new Simulation(world, { env, mode: 'ride', seed: 1, ai: false });
+    const life = createCityLife(world, sim, { seed: 1, radius: 300, incidentRate: 0 });
+    run(sim, 20);
+    const v = life.vehicles;
+    let cars = 0;
+    let lit = 0;
+    for (let i = 0; i < v.count; i++) {
+      if (v.kind[i] > VehicleKind.Taxi) continue;
+      cars++;
+      if ((v.flags[i] & 8) !== 0) lit++;
+    }
+    expect(cars).toBeGreaterThan(0);
+    expect(lit).toBe(cars);
+  });
+});
+
 describe('incidents', () => {
   it('a car left on the tracks is reported as an obstacle and the autopilot stops short of it', () => {
     const { sim, life } = setup({ hour: 12, pedDensity: 0, vehDensity: 0.2, ai: false, station: 0 });
@@ -345,6 +426,73 @@ describe.skipIf(!existsSync(REAL))('real world (Guillemins -> Saint-Lambert)', (
     expect(life.pedestrians.count).toBeGreaterThan(20);
   }, 60_000);
 
+
+  it('start-up populates around the player tram, wherever it starts (first and last stop, and after a restart)', () => {
+    for (const station of [0, 5, 7]) {
+      const { sim, life } = setup({ world, hour: 12, station });
+      const nose = sim.player.state.modules[0].pos;
+      expect(Math.hypot(life.focus.x - nose[0], life.focus.z - nose[2])).toBeLessThan(60);
+      const R = life.options.radius;
+      expect(life.vehicles.count).toBeGreaterThan(5);
+      expect(life.pedestrians.count).toBeGreaterThan(5);
+      let far = 0;
+      for (let i = 0; i < life.vehicles.count; i++) if (Math.hypot(life.vehicles.x[i] - nose[0], life.vehicles.z[i] - nose[2]) > R * 1.2) far++;
+      for (let i = 0; i < life.pedestrians.count; i++) if (Math.hypot(life.pedestrians.x[i] - nose[0], life.pedestrians.z[i] - nose[2]) > R * 1.2) far++;
+      expect(far).toBe(0);
+      // and after a teleport + restart
+      sim.restart(station === 7 ? 0 : 7);
+      const nose2 = sim.player.state.modules[0].pos;
+      expect(Math.hypot(life.focus.x - nose2[0], life.focus.z - nose2[2])).toBeLessThan(60);
+      let near = 0;
+      for (let i = 0; i < life.vehicles.count; i++) if (Math.hypot(life.vehicles.x[i] - nose2[0], life.vehicles.z[i] - nose2[2]) < R * 1.2) near++;
+      expect(near).toBe(life.vehicles.count);
+    }
+  }, 120_000);
+
+  it('city-centre traffic: busy boulevards at rush hour, steady at midday, sparse at night, with queues at red lights', () => {
+    const counts: Record<string, number> = {};
+    let queued = 0;
+    for (const [name, hour] of [['rush', 17.5], ['noon', 12.5], ['night', 23]] as const) {
+      const { sim, life } = setup({ world, hour, station: 5 });
+      const net = life.debug.net;
+      const lookQueues = (): void => {
+        for (const n of net.nodes) {
+          if (n.signal === null || Math.hypot(n.x - life.focus.x, n.z - life.focus.z) > 300) continue;
+          for (const e of n.in) {
+            if (n.signal.light(e.group, sim.time) !== 2) continue;
+            for (const l of e.lanes) {
+              let q = 0;
+              for (const v of l.vehs) if (v.v < 0.5 && l.length - v.s < 60) q++;
+              if (q > queued) queued = q;
+            }
+          }
+        }
+      };
+      for (let k = 0; k < 8; k++) {
+        run(sim, 5);
+        if (name === 'rush') lookQueues();
+      }
+      let arterial = 0;
+      let lanes = 0;
+      for (const e of net.edges) {
+        if (e.cls < 3 || !e.car || Math.hypot(e.from.x - life.focus.x, e.from.z - life.focus.z) > 300) continue;
+        lanes += e.lanes.length * e.length;
+      }
+      for (const v of life.debug.traffic.active) {
+        const e = v.lane.edge ?? v.lane.fromLane?.edge ?? null;
+        if (e !== null && e.cls >= 3) arterial++;
+      }
+      counts[name] = arterial / Math.max(1, lanes / 1000);
+      if (name === 'rush') expect(life.vehicles.count).toBeGreaterThan(60);
+    }
+    // vehicles per km of arterial lane: rush > midday > night, and rush is really busy
+    expect(counts.rush).toBeGreaterThan(10);
+    expect(counts.noon).toBeGreaterThan(5);
+    expect(counts.rush).toBeGreaterThan(counts.noon);
+    expect(counts.night).toBeLessThan(counts.rush * 0.35);
+    expect(queued).toBeGreaterThanOrEqual(3);
+  }, 180_000);
+
   it('autopilot drives 90 s through the city without any collision; steady-state cost is reported', () => {
     const { sim, life } = setup({ world, hour: 17.5 });
     const t0 = performance.now();
@@ -352,7 +500,7 @@ describe.skipIf(!existsSync(REAL))('real world (Guillemins -> Saint-Lambert)', (
     const ms = performance.now() - t0;
     expect(life.stats.interaction.collisions).toBe(0);
     expect(life.vehicles.count).toBeGreaterThan(20);
-    // cost of the city-life system alone per simulated second, at the default budgets (130 vehicles, 240 pedestrians)
+    // cost of the city-life system alone per simulated second, at the default budgets (200 vehicles, 240 pedestrians)
     const perSecond = life.stats.msPerSimSecond;
     console.log(`real world: whole sim ${(ms / 90).toFixed(1)} ms per simulated second, city life ${perSecond.toFixed(1)} ms/s, agent tick ${life.stats.tickMs.toFixed(2)} ms (${life.vehicles.count} vehicles, ${life.pedestrians.count} pedestrians)`);
     expect(perSecond).toBeLessThan(120);

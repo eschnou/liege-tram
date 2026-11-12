@@ -60,6 +60,18 @@ export const KIND_SPECS: readonly KindSpec[] = [
   { length: 5.6, width: 2.1, accel: 2.2, decel: 3.0, headway: 1.0, gap: 2.0, speedFactor: 1.25, vmax: 33, bike: false }, // emergency
 ];
 
+/**
+ * Whether a vehicle has its lights on. Buses and emergency vehicles always (daytime running lights); everybody in rain, fog or
+ * snow; otherwise from dusk: each driver has a personal switch-on point between daylight 0.80 (well before sunset) and 0.40
+ * (after sunset), and all drivers are lit once the street lighting is on. `colour` is the vehicle's random seed.
+ */
+export function wantsHeadlights(kind: number, colour: number, daylight: number, streetLights: boolean, rain: number, snow: number, fog: number): boolean {
+  if (kind === VehicleKind.Bus || kind === VehicleKind.ArticulatedBus || kind === VehicleKind.Emergency) return true;
+  if (rain > 0.08 || snow > 0.08 || fog > 0.12 || streetLights) return true;
+  const u = ((colour >>> 11) & 255) / 255;
+  return daylight < 0.35 + 0.35 * u;
+}
+
 /** Why a vehicle is deliberately sitting where it should not (incidents). */
 export const Incident = {
   None: 0,

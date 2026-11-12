@@ -15,7 +15,7 @@ import type { BusStop, Node } from '../traffic/types.ts';
 import { Router } from './astar.ts';
 import { EdgeKind } from './network.ts';
 import type { WalkGraph, WEdge, Xing, PlatformInfo } from './network.ts';
-import { PATH_CAP, Ped, PedFlag, PedKind, PedState, Purpose } from './ped.ts';
+import { PATH_CAP, Ped, PedFlag, PedKind, PedState, Purpose, strideLength } from './ped.ts';
 import { PlatformRT } from './platform.ts';
 import type { Exchange } from './platform.ts';
 
@@ -62,7 +62,7 @@ export class Pedestrians {
   private readonly rng: Rng;
   private readonly router: Router;
   private free: Ped[] = [];
-  private env: LifeEnv = { time: 0, focusX: 0, focusZ: 0, timeOfDay: 12, weekday: 2, rain: 0, wetness: 0, daylight: 1, fog: 0 };
+  private env: LifeEnv = { time: 0, focusX: 0, focusZ: 0, timeOfDay: 12, weekday: 2, rain: 0, wetness: 0, daylight: 1, fog: 0, snow: 0, streetLights: false };
   private nextId = 1;
   private t = 0;
   private spawnBudget = 0;
@@ -681,6 +681,16 @@ export class Pedestrians {
     // right normal of travel direction (-tz, tx)
     p.x = pose.x + -tz * p.lat;
     p.z = pose.z + tx * p.lat;
+    // somebody walking or waiting at a kerb (not crossing, not boarding) never stands in the swept body of a passing tram, whatever the
+    // lateral offset inherited from the previous edge was (platform edges, access paths and kerbs run right beside the rails)
+    if ((p.state === PedState.Walking || p.state === PedState.Waiting) && !p.committed) {
+      const h = this.graph.tracks.nearest(p.x, p.z, KEEP_OUT);
+      if (h !== null && h.dist > 1e-3) {
+        const k = KEEP_OUT / h.dist;
+        p.x = h.x + (p.x - h.x) * k;
+        p.z = h.z + (p.z - h.z) * k;
+      }
+    }
     const yaw = Math.atan2(-tx, -tz);
     p.yaw = p.speed > 0.05 || p.state === PedState.Walking ? p.yaw + wrapAngle(yaw - p.yaw) * 0.35 : p.yaw;
   }
@@ -794,7 +804,7 @@ export class Pedestrians {
     p.lat += (L.lat + p.side - p.lat) * Math.min(1, dt * 3);
     p.speed = L.speed;
     p.state = L.state === PedState.Crossing ? PedState.Crossing : L.state === PedState.Waiting ? PedState.Waiting : PedState.Walking;
-    p.phase += (p.speed * dt) / 0.75;
+    p.phase += (p.speed * dt) / strideLength(p.kind, p.speed);
     if (p.phase > 1e6) p.phase = 0;
     this.syncXY(p);
     p.xing = null;
@@ -814,7 +824,7 @@ export class Pedestrians {
     }
     p.speed = p.speed + (v - p.speed) * Math.min(1, dt * 4);
     p.s += p.speed * dt;
-    p.phase += (p.speed * dt) / (p.kind === PedKind.Jogger ? 1.1 : 0.75);
+    p.phase += (p.speed * dt) / strideLength(p.kind, p.speed);
     if (p.phase > 1e6) p.phase = 0;
     if (p.s >= e.len) {
       const rest = p.s - e.len;
@@ -1006,8 +1016,12 @@ export class Pedestrians {
       const d = sFirst - 4.6 - nose;
       if (d < 0) return false; // on or in the crossing
       if (tv.bell && d < 60) return false;
-      if (tv.v < 0.4) {
-        if (d < 9) return false;
+      if (tv.v < 4) {
+        // standing or just pulling away: it will not stay slow. Time to reach the crossing when accelerating at ~0.9 m/s2
+        if (d < 12) return false;
+        const v0 = Math.max(0, tv.v);
+        const t = (-v0 + Math.sqrt(v0 * v0 + 2 * 0.9 * d)) / 0.9;
+        if (t < T + margin) return false;
         continue;
       }
       // a crossing that runs along the rails takes the tram a while to clear: be careful with its whole length
@@ -1063,10 +1077,19 @@ export class Pedestrians {
     const step = Math.min(d, speed * dt);
     p.x += (dx / d) * step;
     p.z += (dz / d) * step;
+    if (p.state === PedState.Walking) {
+      // on its way to a platform spot / bus stop: never through the swept body of a tram
+      const h = this.graph.tracks.nearest(p.x, p.z, KEEP_OUT);
+      if (h !== null && h.dist > 1e-3) {
+        const k = KEEP_OUT / h.dist;
+        p.x = h.x + (p.x - h.x) * k;
+        p.z = h.z + (p.z - h.z) * k;
+      }
+    }
     p.speed = speed;
     const yaw = Math.atan2(-dx, -dz);
     p.yaw += wrapAngle(yaw - p.yaw) * Math.min(1, dt * 8);
-    p.phase += (step) / (speed > 2.4 ? 1.1 : 0.75);
+    p.phase += step / strideLength(p.kind, speed);
     if (p.phase > 1e6) p.phase = 0;
     return d - step;
   }
@@ -1794,6 +1817,9 @@ export class Pedestrians {
     p.free = false;
   }
 }
+
+/** Walking pedestrians keep this far from a rail centreline: half the tram body + overhang in curves + the pedestrian. */
+const KEEP_OUT = 1.95;
 
 function dirFirst(dir: number, from: number, end: number): number {
   return dir > 0 ? from : end;

@@ -27,13 +27,16 @@ export interface LifeEnv {
   wetness: number;
   daylight: number;
   fog: number;
+  snow: number;
+  /** street lighting is on (dusk .. dawn) */
+  streetLights: boolean;
 }
 
 export interface LifeOptions {
   seed?: number;
   /** Agents live within this distance of the focus (the player's tram), metres. Default 320. */
   radius?: number;
-  /** Budgets. Defaults: 130 vehicles, 240 pedestrians. A headset tier can pass e.g. 40 / 60. */
+  /** Budgets. Defaults: 200 vehicles, 240 pedestrians (`DEFAULT_MAX_*` in index.ts). A headset tier can pass e.g. 40 / 60. */
   maxVehicles?: number;
   maxPedestrians?: number;
   /** Overall density multiplier (default 1) and per-system multipliers. */

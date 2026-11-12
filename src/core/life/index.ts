@@ -1,13 +1,14 @@
 /**
  * City life: road traffic and pedestrians around the player's tram, plus everything that makes them interact with trams.
  *
- *   const life = createCityLife(world, sim, { radius: 320, maxVehicles: 130, maxPedestrians: 240 });
+ *   const life = createCityLife(world, sim, { radius: 320, maxVehicles: 200, maxPedestrians: 240 });
  *   // registered with sim.addSystem(life) already; read life.vehicles / life.pedestrians / life.parked every frame.
  *
  * Rendering contract (structure-of-arrays, packed 0..count-1, ids stable for the life of an agent, y is not provided):
  *   VehicleBuffers:    id, x, z, yaw, speed, kind (VehicleKind), colour (random u32 seed), flags (VehicleFlag bits),
  *                      length, width, and px/pz/pyaw = pose one agent tick ago for interpolation.
- *   PedestrianBuffers: id, x, z, yaw, speed, kind (PedKind), seed (appearance), phase (walk cycle, 1.0 = one stride cycle),
+ *   PedestrianBuffers: id, x, z, yaw, speed, kind (PedKind), seed (appearance), phase (walk cycle: 1.0 = one full gait cycle = TWO steps, advancing by distance / stride length;
+ *                      stride = 1.4 m for an adult at 1.3 m/s, shorter for children/elderly, ~2 m at 3 m/s, ~2.7 m running; fract() is delivered),
  *                      state (PedState), flags (PedFlag bits: umbrella ...), group (leader id), px/pz/pyaw.
  *   ParkedBuffers:     static list; `active[i]` follows the time of day.
  * Agents are updated at `tickHz` (20 Hz): interpolate with `life.blend(sim.alpha)` -> t in [0,1] between (px,pz,pyaw) and (x,z,yaw).
@@ -22,7 +23,7 @@ import { buildParked, parkedOccupancy } from '../traffic/parking.ts';
 import type { ParkedBuffers } from '../traffic/parking.ts';
 import { Light } from '../traffic/types.ts';
 import type { TramZone } from '../traffic/types.ts';
-import { Incident, VehicleFlag, VehicleKind, KIND_SPECS } from '../traffic/vehicle.ts';
+import { Incident, VehicleFlag, VehicleKind, KIND_SPECS, wantsHeadlights } from '../traffic/vehicle.ts';
 import type { IncidentKind } from '../traffic/vehicle.ts';
 import { WalkGraph } from '../peds/network.ts';
 import { Pedestrians } from '../peds/peds.ts';
@@ -113,12 +114,16 @@ export interface CityLife extends SimSystem {
   dispose(): void;
 }
 
+/** Default agent budgets (`LifeOptions`): callers that scale them by a quality tier should multiply these, not hard-code numbers. */
+export const DEFAULT_MAX_VEHICLES = 200;
+export const DEFAULT_MAX_PEDESTRIANS = 240;
+
 const lightOf = (s: string): Light | -1 => (s === 'green' ? Light.Green : s === 'amber' ? Light.Amber : s === 'red' ? Light.Red : -1);
 
 export function createCityLife(world: WorldData, sim: Simulation, opts: LifeOptions = {}): CityLife {
   const radius = opts.radius ?? 320;
-  const maxVehicles = opts.maxVehicles ?? 130;
-  const maxPeds = opts.maxPedestrians ?? 240;
+  const maxVehicles = opts.maxVehicles ?? DEFAULT_MAX_VEHICLES;
+  const maxPeds = opts.maxPedestrians ?? DEFAULT_MAX_PEDESTRIANS;
   const tickHz = Math.max(5, Math.min(60, opts.tickHz ?? 20));
   const tickDt = 1 / tickHz;
   const seed = opts.seed ?? sim.seed ?? 1;
@@ -167,7 +172,7 @@ export function createCityLife(world: WorldData, sim: Simulation, opts: LifeOpti
   let cpuTime = 0;
   const views: TramView[] = [];
   const refs: TramRef[] = [];
-  const env: LifeEnv = { time: 0, focusX: 0, focusZ: 0, timeOfDay: 12, weekday: 2, rain: 0, wetness: 0, daylight: 1, fog: 0 };
+  const env: LifeEnv = { time: 0, focusX: 0, focusZ: 0, timeOfDay: 12, weekday: 2, rain: 0, wetness: 0, daylight: 1, fog: 0, snow: 0, streetLights: false };
   const platformVisits: { station: string; trackId: string; tramId: string; alight: number; board: number; boarded: number; alightSpawned: number; time: number; partial: boolean }[] = [];
 
   const offBell = sim.bus.on('bell', (e) => {
@@ -188,8 +193,21 @@ export function createCityLife(world: WorldData, sim: Simulation, opts: LifeOpti
     env.wetness = es.wetness;
     env.daylight = es.daylight;
     env.fog = es.fog;
+    env.snow = es.snow;
+    env.streetLights = es.streetLights;
     env.focusX = focus.x;
     env.focusZ = focus.z;
+  }
+
+  /** The disc follows the middle of the player's tram (unless overridden); must run before anything reads `focus`. */
+  function refreshFocus(): void {
+    if (focusOverride || sim.trams.length === 0) return;
+    const t = sim.trams[0];
+    const idx = trackIdxById.get(t.trackId);
+    if (idx === undefined) return;
+    const p = tracks.tracks[idx].path.sample(Math.max(0, t.tram.state.s - t.length * 0.5)).pos;
+    focus.x = p[0];
+    focus.z = p[2];
   }
 
   function refreshViews(): void {
@@ -216,15 +234,6 @@ export function createCityLife(world: WorldData, sim: Simulation, opts: LifeOpti
       };
       views.push(tv);
       refs.push({ trackId: t.trackId, trackIdx: idx, s: st.s, v: st.v, length: t.length });
-    }
-    if (!focusOverride && sim.trams.length > 0) {
-      const t = sim.trams[0];
-      const idx = trackIdxById.get(t.trackId);
-      if (idx !== undefined) {
-        const p = tracks.tracks[idx].path.sample(Math.max(0, t.tram.state.s - t.length * 0.5)).pos;
-        focus.x = p[0];
-        focus.z = p[2];
-      }
     }
   }
 
@@ -290,7 +299,7 @@ export function createCityLife(world: WorldData, sim: Simulation, opts: LifeOpti
       vehicles.speed[n] = r.v;
       vehicles.kind[n] = VehicleKind.Bicycle;
       vehicles.colour[n] = (r.id * 2654435761) >>> 0;
-      vehicles.flags[n] = env.daylight < 0.35 ? VehicleFlag.Headlights : 0;
+      vehicles.flags[n] = wantsHeadlights(VehicleKind.Bicycle, vehicles.colour[n], env.daylight, env.streetLights, env.rain, env.snow, env.fog) ? VehicleFlag.Headlights : 0;
       vehicles.length[n] = 1.8;
       vehicles.width[n] = 0.6;
       vehicles.px[n] = r.px;
@@ -331,6 +340,7 @@ export function createCityLife(world: WorldData, sim: Simulation, opts: LifeOpti
   function tick(): void {
     const t0 = now();
     tickIndex++;
+    refreshFocus();
     refreshEnv();
     refreshViews();
     if (enableTraffic) traffic.tick(tickDt, env, refs);
@@ -360,6 +370,7 @@ export function createCityLife(world: WorldData, sim: Simulation, opts: LifeOpti
 
   function warmup(): void {
     tickIndex++;
+    refreshFocus();
     refreshEnv();
     refreshViews();
     if (enableTraffic) traffic.warmup(env, refs);

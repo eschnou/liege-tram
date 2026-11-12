@@ -105,7 +105,13 @@ export interface DirEdge {
   parkOff: number;
   /** lateral offset (+right) of the right-most lane from the road centreline */
   lane0Off: number;
+  /** traffic class (see `TrafficClass`): drives the target density of the road */
+  cls: number;
 }
+
+/** Traffic classes of an edge, from the road's real function (rank, speed, lanes, name), not only the OSM `highway` tag. */
+export const TrafficClass = { Service: 0, Local: 1, Collector: 2, Arterial: 3, Primary: 4, Cycleway: 5 } as const;
+export const TRAFFIC_CLASS_COUNT = 6;
 
 export interface Movement {
   from: DirEdge;
