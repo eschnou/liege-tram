@@ -1,6 +1,6 @@
 /** Corridor OSM extracts (Overpass, cached). */
 import type { Vec2 } from '../../src/core/contracts.ts';
-import { cachedFetch, overpass, overpassCached } from './fetch.ts';
+import { cachedFetch, isCached, overpass, overpassCached } from './fetch.ts';
 import type { LocalFrame } from './geo.ts';
 import { bboxOf } from './geom.ts';
 import { OsmIndex, type OsmResponse } from './osm.ts';
@@ -63,8 +63,11 @@ async function fetchTiled(idx: OsmIndex, name: string, box: LLBox, q: QueryFor, 
     return;
   }
   try {
+    const apiCached = isCached(`osmapi-${name}`, `${OSM_API}/map.json?bbox=${box.w},${box.s},${box.e},${box.n}`, {}, 'json');
+    if ((overpassDown || apiCached) && apiFallback && osmApiFallback) throw new Error('overpass down');
     idx.add(await overpass<OsmResponse>(key, query, 2));
   } catch {
+    overpassDown = true;
     if (!osmApiFallback || !apiFallback) throw new Error(`overpass ${name} failed`);
     console.warn(`  Overpass unavailable for ${name}: falling back to the OSM API map call`);
     await osmApiTile(idx, name, box);
@@ -78,6 +81,8 @@ export function setOsmApiFallback(v: boolean) {
 }
 
 export let skylineMissing = 0;
+/** Set after a tile failed on every Overpass mirror: remaining corridor tiles go to the OSM API directly. */
+let overpassDown = false;
 
 const OSM_API = 'https://api.openstreetmap.org/api/0.6';
 
@@ -118,13 +123,17 @@ out body geom;
 rel[type~"^(multipolygon|building)$"];
 out body geom;`;
 
+/**
+ * Skyline (beyond the corridor): only buildings / parts carrying a height or level count — a light query
+ * that busy Overpass servers still answer. Untagged tall buildings out there are missed.
+ */
 const skylineQuery: QueryFor = (b) => `[out:json][timeout:600][maxsize:1000000000][bbox:${bb(b)}];
 (
-  way[building];
-  way["building:part"];
+  way[building][~"^(height|building:levels)$"~"."];
+  way["building:part"][~"^(height|building:levels)$"~"."];
 );
 out body geom;
-rel[building][type=multipolygon];
+rel[building][type=multipolygon][~"^(height|building:levels)$"~"."];
 out body geom;`;
 
 /** Everything tagged in the detailed corridor (queried tile by tile). */
@@ -135,19 +144,18 @@ export async function fetchCorridor(box: LLBox): Promise<OsmIndex> {
   return idx;
 }
 
-/** Buildings (outlines + parts) in the wider skyline box. */
+/**
+ * Buildings with height/level tags in the wider skyline box: one light query, a single round over the
+ * mirrors. If every mirror fails the skyline ring is skipped (warned, not cached), so the build stays
+ * bounded; the next run retries.
+ */
 export async function fetchSkyline(box: LLBox): Promise<OsmIndex> {
   const idx = new OsmIndex();
-  const ts = tiles(box, 0.02, 0.03);
-  // Skyline tiles are large: no OSM API fallback (too heavy for the editing API); a failed tile only
-  // loses distant tall buildings.
-  for (let k = 0; k < ts.length; k++) {
-    try {
-      await fetchTiled(idx, `skyline-${k + 1}of${ts.length}`, ts[k], skylineQuery, 0, 3, false);
-    } catch (e) {
-      console.warn(`  !! skyline tile ${k + 1} unavailable (${String(e)}): distant tall buildings there are missing`);
-      skylineMissing++;
-    }
+  try {
+    idx.add(await overpass<OsmResponse>('skyline', skylineQuery(box), 1));
+  } catch (e) {
+    console.warn(`  !! skyline query failed on every Overpass mirror: tall buildings beyond the corridor are missing this run`);
+    skylineMissing = 1;
   }
   return idx;
 }

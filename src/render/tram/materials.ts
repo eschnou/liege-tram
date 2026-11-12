@@ -21,6 +21,8 @@ import {
   LinearFilter,
 } from 'three';
 import type { QualitySettings } from '../../core/contracts.ts';
+import { MeshDepthMaterial, RGBADepthPacking, Vector4 } from 'three';
+import { LIV_VERT, LIV_VERT_DECL, livFragDecl, livPaintFrag } from './livery.ts';
 
 export const LAMP_COUNT = 48;
 
@@ -35,6 +37,13 @@ export interface TramUniforms {
   uWipe: IUniform<Texture>;
   uDropTint: IUniform<Color>;
   uFloorY: IUniform<number>;
+  /** livery lettering atlas (the per-instance display canvas) + rects (u0, v0, u1, v1) */
+  uLogo: IUniform<Texture | null>;
+  uLogoTec: IUniform<Vector4>;
+  uLogoCaf: IUniform<Vector4>;
+  uLogoFleet: IUniform<Vector4>;
+  /** arch-centre lateral distance at the mask (x) and at the cap grille (y) */
+  uLivW: IUniform<Vector2>;
 }
 
 export function createUniforms(floorY: number, wipe: Texture): TramUniforms {
@@ -51,6 +60,11 @@ export function createUniforms(floorY: number, wipe: Texture): TramUniforms {
     uWipe: { value: wipe },
     uDropTint: { value: new Color(0.2, 0.2, 0.22) },
     uFloorY: { value: floorY },
+    uLogo: { value: null },
+    uLogoTec: { value: new Vector4(0, 0, 1, 1) },
+    uLogoCaf: { value: new Vector4(0, 0, 1, 1) },
+    uLogoFleet: { value: new Vector4(0, 0, 1, 1) },
+    uLivW: { value: new Vector2(1.2, 0.8) },
   };
 }
 
@@ -68,6 +82,10 @@ interface PatchFlags {
   lamp?: boolean;
   glass?: boolean; // premultiplied: reflections at full strength, transmission by (1 - alpha)
   rain?: boolean;
+  /** livery paint shading (implies livmask) */
+  livery?: boolean;
+  /** discard by livery mode (nose glazing / holes) */
+  livmask?: boolean;
 }
 
 const VERT_DECL = /* glsl */ `
@@ -92,6 +110,14 @@ vObjN = normal;
   transformed.z += extra.y * slide * uDoorTravel.y * abs(extra.w);
 }
 #endif
+`;
+
+const LIV_UNIFORMS = /* glsl */ `
+uniform sampler2D uLogo;
+uniform vec4 uLogoTec;
+uniform vec4 uLogoCaf;
+uniform vec4 uLogoFleet;
+uniform vec2 uLivW;
 `;
 
 const FRAG_DECL = /* glsl */ `
@@ -172,7 +198,9 @@ const FRAG_EMISSIVE = /* glsl */ `
   totalEmissiveRadiance += diffuseColor.rgb * L * f;
 }
 #endif
-#ifdef TRAM_LAMP
+#ifdef TRAM_LIVERY
+totalEmissiveRadiance += livEmissive;
+#elif defined(TRAM_LAMP)
 totalEmissiveRadiance += uLamp[int(vExtra.z + 0.5)];
 #endif
 #ifdef TRAM_RAIN
@@ -186,7 +214,8 @@ totalEmissiveRadiance += uLamp[int(vExtra.z + 0.5)];
 `;
 
 function patch(m: Material, flags: PatchFlags, uniforms: TramUniforms | null): void {
-  const key = 'tram' + (flags.door ? 'D' : '') + (flags.light ? 'L' : '') + (flags.lamp ? 'P' : '') + (flags.glass ? 'G' : '') + (flags.rain ? 'R' : '');
+  const key = 'tram' + (flags.door ? 'D' : '') + (flags.light ? 'L' : '') + (flags.lamp ? 'P' : '') + (flags.glass ? 'G' : '') + (flags.rain ? 'R' : '') + (flags.livery ? 'V' : '') + (flags.livmask ? 'M' : '');
+  const liv = flags.livery || flags.livmask;
   if (flags.glass) m.premultipliedAlpha = true;
   m.onBeforeCompile = (sh) => {
     if (uniforms) Object.assign(sh.uniforms, uniforms);
@@ -203,10 +232,23 @@ function patch(m: Material, flags: PatchFlags, uniforms: TramUniforms | null): v
     if (flags.light) defs += '#define TRAM_LIGHT\n';
     if (flags.lamp) defs += '#define TRAM_LAMP\n';
     if (flags.rain) defs += '#define TRAM_RAIN\n';
-    sh.vertexShader = defs + VERT_DECL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_DOOR);
-    let fs = defs + FRAG_DECL + sh.fragmentShader;
+    if (flags.livery) defs += '#define TRAM_LIVERY\n';
+    sh.vertexShader = defs + VERT_DECL + (liv ? LIV_VERT_DECL : '') + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_DOOR + (liv ? LIV_VERT : ''));
+    let fs = defs + FRAG_DECL + (liv ? LIV_UNIFORMS + livFragDecl() : '') + sh.fragmentShader;
+    if (liv) {
+      fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n{ LivCode lcD = livDecode(vLivK); if (livDiscard(lcD, vLiv, vObjPos.y)) discard; }');
+    }
+    if (flags.livery) {
+      fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\nfloat livSilver = 0.0; vec3 livEmissive = vec3(0.0);\n' + livPaintFrag());
+      fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.72, livSilver);');
+      fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, roughnessFactor * 0.8 + 0.03, livSilver);');
+    }
     fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL);
     fs = fs.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + FRAG_EMISSIVE);
+    if (flags.light) {
+      // inside the car body the sky is seen only through the windows: damp ambient/indirect light
+      fs = fs.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= 0.42; reflectedLight.indirectSpecular *= 0.5;');
+    }
     if (flags.glass) {
       fs = fs.replace(
         '#include <opaque_fragment>',
@@ -263,7 +305,7 @@ export function sharedMaterials(q: QualitySettings): SharedMaterials {
 /** Wet sheen: called once per frame with env.wetness; affects the shared paints. */
 export function applyWetness(s: SharedMaterials, inst: InstanceMaterials, wet: number): void {
   s.silver.roughness = 0.3 - 0.16 * wet;
-  inst.black.roughness = 0.38 - 0.24 * wet;
+  inst.black.roughness = 0.36 - 0.22 * wet;
   s.blackStatic.roughness = inst.black.roughness;
 }
 
@@ -273,19 +315,19 @@ export function instanceMaterials(
   maps: { interior: Texture; display: Texture; cabDisplay: Texture | null },
 ): InstanceMaterials {
   const cheap = q.tier === 'quest';
-  const black = new MeshPhysicalMaterial({ color: 0x1d1f24, metalness: 0.1, roughness: 0.38, clearcoat: cheap ? 0 : 1, clearcoatRoughness: 0.04 });
-  patch(black, { door: true }, U);
+  const black = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.08, roughness: 0.36, clearcoat: cheap ? 0 : 1, clearcoatRoughness: 0.04, side: DoubleSide });
+  patch(black, { door: true, lamp: true, livery: true }, U);
   const glass = new MeshStandardMaterial({
-    color: 0x0c0f10,
+    color: 0x050607,
     metalness: 0,
     roughness: 0.04,
     transparent: true,
-    opacity: 0.74,
+    opacity: 0.9,
     side: DoubleSide,
     depthWrite: false,
     envMapIntensity: 1.0,
   });
-  patch(glass, { door: true, glass: true }, U);
+  patch(glass, { door: true, glass: true, livmask: true }, U);
   const screen = new MeshStandardMaterial({
     color: 0x0b0e0f,
     metalness: 0,
@@ -296,9 +338,9 @@ export function instanceMaterials(
     depthWrite: false,
     envMapIntensity: 0.55,
   });
-  patch(screen, { glass: true, rain: true }, U);
+  patch(screen, { glass: true, rain: true, livmask: true }, U);
   const interior = new MeshStandardMaterial({ map: maps.interior, vertexColors: true, roughness: 0.66, metalness: 0 });
-  patch(interior, { door: true, light: true }, U);
+  patch(interior, { door: true, light: true, livmask: true }, U);
   const stainless = new MeshStandardMaterial({ color: 0xc9cdd1, metalness: 1, roughness: 0.22 });
   patch(stainless, { light: true }, U);
   const lamp = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.2, metalness: 0 });
@@ -311,4 +353,21 @@ export function instanceMaterials(
 
 export function disposeInstanceMaterials(m: InstanceMaterials): void {
   for (const k of Object.keys(m) as (keyof InstanceMaterials)[]) m[k]?.dispose();
+}
+
+/** Shadow-depth material honouring the livery holes (nose glazing), shared by every tram. */
+let depthMat: MeshDepthMaterial | null = null;
+export function liveryDepthMaterial(): MeshDepthMaterial {
+  if (depthMat) return depthMat;
+  const m = new MeshDepthMaterial({ depthPacking: RGBADepthPacking });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vObjPos;\n' + LIV_VERT_DECL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;\n' + LIV_VERT);
+    sh.fragmentShader =
+      'varying vec3 vObjPos;\n' +
+      livFragDecl() +
+      sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n{ LivCode lcD = livDecode(vLivK); if (livDiscard(lcD, vLiv, vObjPos.y)) discard; }');
+  };
+  m.customProgramCacheKey = () => 'tramLivDepth';
+  depthMat = m;
+  return m;
 }

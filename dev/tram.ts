@@ -54,8 +54,12 @@ function skyScene(night: boolean): Scene {
         c += (1.0 - night) * vec3(30.0, 27.0, 22.0) * smoothstep(0.9993, 0.9997, dot(vD, sd));
         c += (1.0 - night) * vec3(0.4, 0.35, 0.25) * pow(max(dot(vD, sd), 0.0), 8.0);
         // a few bright 'buildings' bands near the horizon so reflections have structure
-        float b = step(0.0, h) * step(h, 0.12 + 0.08 * sin(atan(vD.z, vD.x) * 7.0));
-        c = mix(c, mix(vec3(0.45,0.42,0.4), vec3(0.02,0.018,0.015), night), b * 0.7);
+        // a street: building facades and trees around the horizon so the glossy black paint has something dark to reflect
+        float az = atan(vD.z, vD.x);
+        float hb = 0.16 + 0.1 * sin(az * 7.0) + 0.06 * sin(az * 17.0 + 1.3);
+        float b = step(-0.02, h) * step(h, hb);
+        vec3 fac = mix(vec3(0.16, 0.14, 0.13), vec3(0.32, 0.3, 0.28), step(0.5, fract(az * 9.0)));
+        c = mix(c, mix(fac, vec3(0.02,0.018,0.015), night), b * 0.9);
         gl_FragColor = vec4(c, 1.0);
       }`,
   });
@@ -154,7 +158,7 @@ const state: TramState = {
   trackId: 'sandbox', s: 0, v: 0, a: 0, jerk: 0, tractionForce: 0, brakeForce: 0, motorLoad: 0, motorSpeed: 0, slip: 0, squeal: 0,
   lineVoltage: 750, pantograph: 1, powerSource: 'line', battery: 0.8, holdingBrake: false, indicatorLit: false, sanding: false, trackBrakeApplied: false, emergencyApplied: false, vigilance: 0,
   doorsLeft: { phase: 'closed', open: 0 }, doorsRight: { phase: 'closed', open: 0 }, doorsLocked: true,
-  modules, bogies: spec.bogieOffsets.slice(), sway: 0, passengers: 87, odometer: 12345,
+  modules, bogies: spec.bogieOffsets.map((b) => -b), sway: 0, passengers: 87, odometer: 12345,
 };
 const controls: TramControlState = {
   master: 0, emergency: false, deadman: true, reverser: 1, pantographUp: true, bell: false, horn: false, sand: false, trackBrake: false,
@@ -184,7 +188,14 @@ poseModules();
 
 // ── models ──
 const onlyCheap = params.get('cheap') === '1';
-const tram: TramModel = createTramModel(spec, quality, { variant: onlyCheap ? 'cheap' : 'full', destination: 'Coronmeuse', fleetNumber: '5103' });
+/** track heading at arc length s (the sandbox nose sits at s = 0, the track runs toward +z behind it) */
+const tmpA = new Vector3(), tmpB = new Vector3();
+function trackYaw(s: number): number {
+  trackPoint(-s, tmpA);
+  trackPoint(-s + 0.05, tmpB);
+  return Math.atan2(-(tmpA.x - tmpB.x), -(tmpA.z - tmpB.z));
+}
+const tram: TramModel = createTramModel(spec, quality, { variant: onlyCheap ? 'cheap' : 'full', destination: 'Coronmeuse', fleetNumber: '5103', trackYaw });
 scene.add(tram.root);
 let other: TramModel | null = null;
 if (params.get('other') === '1') {
@@ -236,9 +247,10 @@ const presets: Record<string, () => void> = {
     camera.updateProjectionMatrix();
   },
 };
-function setCam(p: [number, number, number], t: [number, number, number]) {
+function setCam(p: [number, number, number], t: [number, number, number], fov = 50) {
   followEye = false;
-  camera.fov = 50;
+  if (fov === 50) camera.up.set(0, 1, 0);
+  camera.fov = fov;
   camera.updateProjectionMatrix();
   camera.position.set(...p);
   sb.controls.target.set(...t);
@@ -306,6 +318,8 @@ interface SetOpts {
   cabLight?: boolean;
   release?: 'none' | 'left' | 'right' | 'both';
   look?: [number, number];
+  /** lateral body sway, m (> 0 = to the left) */
+  sway?: number;
   dt?: number;
 }
 function set(o: SetOpts) {
@@ -344,6 +358,7 @@ function set(o: SetOpts) {
     eyePitch = o.look[1];
   }
   if (o.dt !== undefined) fixedDt = o.dt;
+  if (o.sway !== undefined) state.sway = o.sway;
   return 'ok';
 }
 function stats() {
@@ -369,7 +384,14 @@ function stats() {
   for (let i = 0; i < 200; i++) tram.update(state, controls, env, 1 / 60);
   return { ...r, updateMs: +((performance.now() - u0) / 200).toFixed(3) };
 }
-const api = { preset: (n: string) => (presets[n]?.(), n), set, stats, state, controls, env, model: tram, presets: Object.keys(presets) };
+/** Free camera: position, target, vertical fov (deg) — used to match reference photographs. */
+function cam(p: [number, number, number], t: [number, number, number], fov = 50, roll = 0) {
+  const fwd = new Vector3(t[0] - p[0], t[1] - p[1], t[2] - p[2]).normalize();
+  camera.up.set(0, 1, 0).applyAxisAngle(fwd, -roll);
+  setCam(p, t, fov);
+  return 'ok';
+}
+const api = { preset: (n: string) => (presets[n]?.(), n), cam, set, stats, state, controls, env, model: tram, presets: Object.keys(presets) };
 (globalThis as Record<string, unknown>).tram = api;
 presets[params.get('view') ?? 'front']?.();
 void BoxGeometry;

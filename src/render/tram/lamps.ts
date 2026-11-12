@@ -4,9 +4,11 @@
  */
 export const LAMP = {
   head: (end: number, right: number) => end * 8 + right, // dipped / DRL
-  strip: (end: number) => end * 8 + 2, // contour light strip (pink position light / red tail & brake)
+  strip: (end: number) => end * 8 + 2, // LED corner lines (white position light at the leading end, red at the trailing end)
   ind: (end: number, right: number) => end * 8 + 3 + right,
   main: (end: number, right: number) => end * 8 + 5 + right,
+  /** red tail dots at the top of the lamp clusters (both sides) */
+  tail: (end: number) => end * 8 + 7,
   doorBtn: (right: number) => 16 + right,
   doorWarn: (right: number) => 18 + right,
   sideInd: (right: number) => 22 + right,

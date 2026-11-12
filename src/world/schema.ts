@@ -4,7 +4,7 @@
  * Engine-agnostic on purpose: plain JSON + raw binary so a native VR client can load the same files.
  *
  * Frame: metres, +X east, +Y up, +Z south. Origin = meta.origin. 2D polygons are [x, z] rings,
- * counter-clockwise seen from above (+Y), not closed (first point is not repeated).
+ * counter-clockwise seen from above (+Y), not closed (first point is not repeated). Holes are clockwise.
  */
 import type { TrackSurface, Vec2, Vec3 } from '../core/contracts.ts';
 
@@ -160,6 +160,7 @@ export interface CrossingData {
 export interface LandmarkData {
   id: string;
   name: string;
+  altName?: string;
   kind: string;
   pos: Vec3;
   /** Footprint outline for placement of a hand-modelled replacement. */

@@ -5,3 +5,4 @@ tools/pipeline/.cache
 shots
 *.log
 docs/reference/photos/*.jpg
+public/data/debug*.svg

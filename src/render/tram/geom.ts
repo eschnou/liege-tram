@@ -1,7 +1,9 @@
 /**
  * Build-time geometry accumulation. Every part of the tram is appended into a `Bucket` (one bucket per
  * material) with a transform, an atlas rectangle, a vertex colour and an "extra" attribute
- * (x = door side −1/0/+1, y = door slide direction along z, z = lamp id, w = door plug weight).
+ * (x = door side −1/0/+1, y = door slide direction along z, z = lamp id, w = door plug weight) and a "livery"
+ * attribute (see livery.ts: x = distance from the module front, y = surface distance from the cab's arch, z = profile
+ * arc length from the roof-cap row, w = packed code: kind, end, side, mode, module length).
  * Buckets are then turned into a single merged BufferGeometry each, which keeps draw calls low.
  */
 import { BufferAttribute, BufferGeometry, Color, Matrix3, Matrix4, Vector3 } from 'three';
@@ -23,10 +25,13 @@ export interface AddOpts {
   color?: number | readonly [number, number, number];
   /** extra attribute: door side, slide dir, lamp id, plug weight. */
   extra?: readonly [number, number, number, number];
+  /** livery attribute (see livery.ts); zero = no livery. */
+  liv?: readonly [number, number, number, number];
   /** Flip winding (for mirrored transforms). Auto-detected from the matrix determinant when omitted. */
   flip?: boolean;
 }
 
+const ZERO4: readonly number[] = [0, 0, 0, 0];
 const _v = new Vector3();
 const _n = new Vector3();
 const _nm = new Matrix3();
@@ -43,6 +48,7 @@ export class Bucket {
   uv: number[] = [];
   col: number[] = [];
   ext: number[] = [];
+  liv: number[] = [];
   idx: number[] = [];
 
   get vertexCount(): number {
@@ -50,7 +56,7 @@ export class Bucket {
   }
 
   /** Append one vertex (already in bucket space). Returns its index. */
-  vert(p: Vector3 | readonly number[], n: Vector3 | readonly number[], u: number, v: number, c: readonly [number, number, number], e: readonly number[]): number {
+  vert(p: Vector3 | readonly number[], n: Vector3 | readonly number[], u: number, v: number, c: readonly [number, number, number], e: readonly number[], l: readonly number[] = ZERO4): number {
     const i = this.pos.length / 3;
     if (p instanceof Vector3) this.pos.push(p.x, p.y, p.z);
     else this.pos.push(p[0], p[1], p[2]);
@@ -59,6 +65,7 @@ export class Bucket {
     this.uv.push(u, v);
     this.col.push(c[0], c[1], c[2]);
     this.ext.push(e[0], e[1], e[2], e[3]);
+    this.liv.push(l[0], l[1], l[2], l[3]);
     return i;
   }
 
@@ -79,6 +86,7 @@ export class Bucket {
     const r = o.rect ?? WHITE_RECT;
     const c = rgb(o.color);
     const e = o.extra ?? [0, 0, 0, 0];
+    const l = o.liv ?? ZERO4;
     const base = this.pos.length / 3;
     if (m) _nm.getNormalMatrix(m);
     for (let i = 0; i < P.count; i++) {
@@ -95,6 +103,7 @@ export class Bucket {
       this.uv.push(r[0] + u * (r[2] - r[0]), r[1] + v * (r[3] - r[1]));
       this.col.push(c[0], c[1], c[2]);
       this.ext.push(e[0], e[1], e[2], e[3]);
+      this.liv.push(l[0], l[1], l[2], l[3]);
     }
     const flip = o.flip ?? (m ? m.determinant() < 0 : false);
     const I = g.getIndex();
@@ -115,7 +124,7 @@ export class Bucket {
   }
 
   /** Append another bucket transformed by `m`. */
-  merge(b: Bucket, m: Matrix4 | null, extraOverride?: (e: number[], i: number) => void): this {
+  merge(b: Bucket, m: Matrix4 | null, extraOverride?: (e: number[], i: number) => void, livOverride?: (l: number[]) => void): this {
     const base = this.pos.length / 3;
     if (m) _nm.getNormalMatrix(m);
     for (let i = 0; i < b.pos.length / 3; i++) {
@@ -132,6 +141,9 @@ export class Bucket {
       const e = [b.ext[i * 4], b.ext[i * 4 + 1], b.ext[i * 4 + 2], b.ext[i * 4 + 3]];
       if (extraOverride) extraOverride(e, i);
       this.ext.push(e[0], e[1], e[2], e[3]);
+      const l = [b.liv[i * 4], b.liv[i * 4 + 1], b.liv[i * 4 + 2], b.liv[i * 4 + 3]];
+      if (livOverride && l[3] !== 0) livOverride(l);
+      this.liv.push(l[0], l[1], l[2], l[3]);
     }
     const flip = m ? m.determinant() < 0 : false;
     for (let i = 0; i < b.idx.length; i += 3) {
@@ -148,6 +160,7 @@ export class Bucket {
     g.setAttribute('uv', new BufferAttribute(new Float32Array(this.uv), 2));
     g.setAttribute('color', new BufferAttribute(new Float32Array(this.col), 3));
     g.setAttribute('extra', new BufferAttribute(new Float32Array(this.ext), 4));
+    g.setAttribute('liv', new BufferAttribute(new Float32Array(this.liv), 4));
     const n = this.pos.length / 3;
     g.setIndex(new BufferAttribute(n > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx), 1));
     g.computeBoundingSphere();

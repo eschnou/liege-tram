@@ -15,7 +15,7 @@ import {
   type Material,
   Mesh,
   MeshStandardMaterial,
-  type Object3D,
+  type Matrix4,
   TorusGeometry,
   Vector2,
   Vector3,
@@ -23,6 +23,7 @@ import {
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { TramSpec } from '../../core/contracts.ts';
 import { GAP, gangwayShape, type ModuleLayout, type Profile } from './body.ts';
+import { NOSE } from './livery.ts';
 import { Bucket, type Buckets, clamp, mat } from './geom.ts';
 import { lin } from './geom.ts';
 import type { SharedMaterials } from './materials.ts';
@@ -195,35 +196,28 @@ function fairing(p: Profile, b: Bucket, za: number, zb: number, top: number, ins
 
 export function buildRoof(p: Profile, lay: ModuleLayout, B: Buckets, o: RoofOpts): void {
   const lv = p.lv;
-  const nz = o.cheap ? 10 : 22;
   const P = B.get('plastic');
+  const nz = o.cheap ? 8 : 16;
+  // The silver fairings are part of the shell (livery.ts). On top of the flat roof, between the fairings, sit the
+  // dark equipment boxes (HVAC, converters, batteries), only visible from above.
   if (lay.kind === 'long') {
-    fairing(p, B.get('silver'), lay.z0 + 0.25, lay.z1 - 0.25, lv.top - 0.02, 0, 0.7, nz);
-    // AC unit grilles on top
-    // dark louvred HVAC pod on top of the roof dome
-    fairing(p, P, -1.4, 1.4, lv.top + 0.0, 0.42, 0.4, nz, false, 0x2b2e33);
-    for (let k = -5; k <= 5; k++) P.add(new BoxGeometry(1.0, 0.012, 0.03), mat(0, lv.top + 0.004, k * 0.2), { color: 0x16171a });
+    fairing(p, P, -1.6, 1.6, lv.top + 0.06, 0.55, 0.35, nz, false, 0x2b2e33);
+    if (!o.cheap) for (let k = -6; k <= 6; k++) P.add(new BoxGeometry(0.9, 0.012, 0.03), mat(0, lv.top + 0.066, k * 0.2), { color: 0x16171a });
   } else if (lay.kind === 'cab') {
-    // battery / converter fairing behind the brow, black like the cab roof
-    fairing(p, B.get('plastic'), lay.noseZ0 + 0.55, lay.z1 - 0.4, lv.top - 0.17, 0.2, 0.8, nz, false, 0x2b2e33);
-    P.add(new BoxGeometry(0.9, 0.012, 0.35), mat(0, lv.roof + 0.02, lay.noseZ0 - 0.25), { color: 0x1a1b1d });
-    // rear-view camera pods above the first door, both sides
+    fairing(p, P, lay.noseZ0 + 0.3, lay.z1 - 0.5, lv.top + 0.04, 0.6, 0.4, nz, false, 0x2b2e33);
+    // rear-view camera pods on the cab side above the narrow window (photos: round black pod, ~2 m behind the tip)
+    const base = lay.noseZ0 - NOSE.len;
     for (const s of [-1, 1]) {
-      const z = lay.bulkhead + 0.02;
-      const y = lv.winTop + 0.32;
-      const xb = lv.W - 0.08;
-      P.add(new BoxGeometry(0.2, 0.05, 0.06), mat(s * (xb + 0.08), y, z), { color: 0x0c0c0d });
-      P.add(new BoxGeometry(0.09, 0.11, 0.14), mat(s * (xb + 0.2), y - 0.01, z - 0.02), { color: 0x0c0c0d });
-      P.add(new CylinderGeometry(0.022, 0.022, 0.02, 12), mat(s * (xb + 0.2), y - 0.01, z + 0.055, Math.PI / 2), { color: 0x050505 });
+      const z = base + 2.0;
+      const y = lv.winTop + 0.25;
+      const r = { s: 0, x: 0, y: 0, nx: 0, ny: 0, b: 0 };
+      const xb = p.atY(y, r).x;
+      P.add(new BoxGeometry(0.05, 0.07, 0.1), mat(s * (xb + 0.02), y, z), { color: 0x0c0c0d });
+      P.add(new CylinderGeometry(0.05, 0.055, 0.16, o.cheap ? 10 : 18), mat(s * (xb + 0.07), y - 0.005, z - 0.02, Math.PI / 2), { color: 0x0e0f10 });
+      P.add(new CylinderGeometry(0.03, 0.03, 0.01, 12), mat(s * (xb + 0.07), y - 0.005, z + 0.062, Math.PI / 2), { color: 0x050506 });
     }
   } else {
-    // short bogie module: low equipment boxes (pantograph module keeps the centre free)
-    const hasPanto = lay.index === 2;
-    if (!hasPanto) fairing(p, B.get('silver'), lay.z0 + 0.2, lay.z1 - 0.2, lv.top - 0.12, 0.05, 0.5, nz);
-    else {
-      P.add(new BoxGeometry(1.5, 0.1, 2.6), mat(0, lv.roof + 0.03, 0), { color: 0x3a3c3f });
-      P.add(new BoxGeometry(0.9, 0.28, 0.6), mat(0, lv.roof + 0.16, 1.1), { color: 0x9a9da0 });
-    }
+    fairing(p, P, lay.z0 + 0.3, lay.z1 - 0.3, lv.top + 0.03, 0.6, 0.3, nz, false, 0x2b2e33);
   }
 }
 
@@ -346,7 +340,7 @@ export class Bellows {
     const FL = lv.FL;
     // outer ring: shell profile inset; inner ring: gangway octagon
     const outer: [number, number, number, number][] = [];
-    const rows = p.rows.filter((_, i) => i % (cheap ? 2 : 1) === 0 || i === p.rows.length - 1);
+    const rows = p.endRows.filter((_, i) => i % (cheap ? 2 : 1) === 0 || i === p.endRows.length - 1);
     const ins = 0.05;
     for (const r of rows) outer.push([r.x - r.nx * ins, r.y - r.ny * ins, r.nx, r.ny]);
     const outerFull = [...[...outer].reverse().map(([x, y, nx, ny]) => [-x, y, -nx, ny] as [number, number, number, number]), ...outer.slice(1)];
@@ -406,11 +400,12 @@ export class Bellows {
     this.mesh.name = 'bellows';
   }
 
-  update(mods: readonly Object3D[]): void {
+  /** mods: module body matrices relative to the tram root. */
+  update(mods: readonly Matrix4[]): void {
     const L = this.localA, pos = this.pos, nrm = this.nrm, P = this.P, R = this.rings;
     for (let j = 0; j < this.joints.length; j++) {
       const J = this.joints[j];
-      const ea = mods[J.a].matrix.elements, eb = mods[J.b].matrix.elements;
+      const ea = mods[J.a].elements, eb = mods[J.b].elements;
       for (let k = 0; k < P; k++) {
         const x = L[k * 5], y = L[k * 5 + 1], nx = L[k * 5 + 2], ny = L[k * 5 + 3], side = L[k * 5 + 4];
         const ax = ea[0] * x + ea[4] * y + ea[8] * J.zA + ea[12];

@@ -273,7 +273,32 @@ export const DISP = {
   module: uvr(0.75, 0.125, 1, 0.25),
   pis: uvr(0, 0.25, 1, 0.55),
   rear: uvr(0, 0.75, 0.5, 0.875),
+  /** livery lettering (transparent background) */
+  tec: uvr(0, 0.56, 0.5, 0.74),
+  caf: uvr(0.5, 0.56, 0.75, 0.65),
+  fleetSide: uvr(0.5, 0.66, 0.85, 0.74),
 };
+
+/** TEC wordmark as plain lettering: bold italic red letters crossed by a yellow bar. */
+function drawTec(g: Ctx, x: number, y: number, w: number, h: number): void {
+  g.save();
+  g.beginPath();
+  g.rect(x, y, w, h);
+  g.clip();
+  const fs = h * 0.9;
+  g.font = `italic 900 ${fs}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const cx = x + w * 0.53, cy = y + h * 0.53;
+  const tw = Math.min(g.measureText('TEC').width, w * 0.8);
+  g.fillStyle = '#e42a3c';
+  g.fillText('TEC', cx, cy, w * 0.8);
+  // yellow bar through the middle, longer than the word
+  g.fillStyle = '#f5c400';
+  const bh = h * 0.13;
+  g.fillRect(cx - tw * 0.62, cy - bh * 0.4, tw * 1.2, bh);
+  g.restore();
+}
 
 /** Dot-matrix LED rendering of `text` into the box (x, y, w, h) of `g`. */
 function ledText(g: Ctx, text: string, x: number, y: number, w: number, h: number, rows: number, color: string, bold = true): void {
@@ -322,6 +347,16 @@ export function displayCanvas(size: number, t: DisplayText): CanvasTexture {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(t.fleet, W * 0.625, H * 0.1875);
+  // livery lettering
+  g.clearRect(0, H * 0.56, W, H * 0.18);
+  drawTec(g, 0, H * 0.56, W * 0.5, H * 0.18);
+  g.fillStyle = '#ffffff';
+  g.font = `italic 900 ${Math.round(H * 0.075)}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('CAF', W * 0.625, H * 0.605, W * 0.22);
+  g.font = `bold ${Math.round(H * 0.07)}px "Helvetica Neue", Arial, sans-serif`;
+  g.fillText(t.fleet, W * 0.675, H * 0.7, W * 0.33);
   // module number plate (interior, black on white)
   g.fillStyle = '#ffffff';
   g.fillRect(W * 0.75, H * 0.125, W * 0.25, H * 0.125);

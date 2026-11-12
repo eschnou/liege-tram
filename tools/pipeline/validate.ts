@@ -153,7 +153,11 @@ if (out && inn) {
   const neg = sp.lat.filter((x, i) => sp.parallel[i] && x < -0.5).length;
   if (neg > 20) err(`main-in is on the RIGHT of main-out over ${neg} m (Belgium drives on the right: should be left)`);
   let jump = 0;
-  for (let i = 1; i < sp.lat.length; i++) if (sp.parallel[i] && sp.parallel[i - 1]) jump = Math.max(jump, Math.abs(sp.lat[i] - sp.lat[i - 1]));
+  // Only between the end stations (beyond them the routes diverge on purpose).
+  const stops = w.stations.flatMap((st) => st.platforms.filter((p) => p.trackId === 'main-out').map((p) => p.stopS));
+  const sLo = Math.min(...stops) - 50;
+  const sHi = Math.max(...stops) + 5;
+  for (let i = Math.max(1, Math.ceil(sLo)); i < Math.min(sp.lat.length, sHi); i++) if (sp.parallel[i] && sp.parallel[i - 1]) jump = Math.max(jump, Math.abs(sp.lat[i] - sp.lat[i - 1]));
   const mean = v.reduce((x, y) => x + y, 0) / v.length;
   if (Math.min(...v) < 2.9) err(`track spacing down to ${Math.min(...v).toFixed(2)} m (< 2.9 m: kinematic envelopes overlap)`);
   if (jump > 0.05) warn(`track spacing changes by up to ${jump.toFixed(3)} m per metre`);

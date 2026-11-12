@@ -141,3 +141,9 @@ export async function pool<T, R>(items: T[], concurrency: number, fn: (item: T, 
 export function overpassCached(name: string, query: string): boolean {
   return existsSync(cachePath('overpass', `${name}-${hashKey(query)}.json`));
 }
+
+/** True when cachedFetch(name, url) would be served from disk. */
+export function isCached(name: string, url: string, opts: FetchOpts = {}, ext = 'bin'): boolean {
+  const key = hashKey(`${opts.method ?? 'GET'} ${url} ${opts.body ?? ''}`);
+  return existsSync(join(CACHE_DIR, 'http', `${name}-${key}.${ext}`));
+}

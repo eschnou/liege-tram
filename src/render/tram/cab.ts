@@ -29,6 +29,7 @@ import { type ModuleLayout, noseFrame, type Profile, type Row } from './body.ts'
 import { Bucket, type Buckets, mat, type Rect } from './geom.ts';
 import { lin } from './geom.ts';
 import { LAMP, PANEL } from './lamps.ts';
+import { NOSE } from './livery.ts';
 import { ATLAS, CABDISP, DISP, type LabelName } from './textures.ts';
 
 const DESK = 0x2b2d31;
@@ -51,49 +52,62 @@ function frameAt(pos: Vector3, n: Vector3, fwdHint = new Vector3(0, 0, -1)): Mat
 
 /** Eye point (build frame, above rail). */
 export function cabEyePoint(p: Profile, lay: ModuleLayout): Vector3 {
-  return new Vector3(0, p.lv.FL + CAB_RISE + 1.22, lay.noseZ0 - 1.48 + 1.4);
+  return new Vector3(0, p.lv.FL + CAB_RISE + 1.22, lay.noseZ0 - NOSE.len + 1.32);
 }
 
-// ───────────────────────── exterior front: lamps, LED sign, fleet number ─────────────────────────
+// ───────────────────────── exterior front: LED sign, fleet number ─────────────────────────
+// (front lamps, mask, arch and lettering are drawn by the livery shader, see livery.ts)
 
-export function buildFront(p: Profile, lay: ModuleLayout, B: Buckets, o: CabGeomOpts): void {
-  const lv = p.lv;
+/** z (build frame) of the windscreen centre line at height y. */
+function screenZ(p: Profile, lay: ModuleLayout, y: number): number {
   const pos = new Vector3(), n = new Vector3();
-  const L = B.get('lamp');
-  const seg = o.cheap ? 10 : 20;
-  for (const side of [0, 1]) {
-    const sx = side === 1 ? 1 : -1;
-    const put = (y: number, th: number, g: import('three').BufferGeometry, color: number, id: number, out = 0.004) => {
-      noseFrame(p, lay.noseZ0, y, th, pos, n);
-      pos.addScaledVector(n, out);
-      pos.x *= sx;
-      n.x *= sx;
-      L.add(g, frameAt(pos, n), { color, extra: [0, 0, id, 0] });
+  noseFrame(p, lay.noseZ0, y, Math.PI / 2, pos, n);
+  return pos.z;
+}
+
+export function buildFront(p: Profile, lay: ModuleLayout, B: Buckets, _o: CabGeomOpts): void {
+  const lv = p.lv;
+  // amber LED destination sign: vertical box hanging behind the top of the raked windscreen
+  const h = 0.17, w = 0.98;
+  const yD = lv.screenTop - 0.17;
+  const zD = screenZ(p, lay, yD + h / 2) + 0.025;
+  B.get('display').add(new PlaneGeometry(w - 0.04, h - 0.03), mat(0, yD, zD - 0.001, 0, Math.PI), { rect: DISP.front });
+  B.get('plastic').add(new BoxGeometry(w, h, 0.07), mat(0, yD, zD + 0.035), { color: 0x0a0a0b });
+  // dark band behind the top of the glass (sign housing / sun visor), following the screen in plan; around the sign
+  // itself it stays at the sides so the sign shows through
+  {
+    const b = B.get('plastic');
+    const col = lin(0x0b0c0e);
+    const pos = new Vector3(), n = new Vector3();
+    const strip = (y0: number, y1: number, xMin: number) => {
+      const NT = 16, NY = 3;
+      for (const side of [-1, 1]) {
+        const base = b.vertexCount;
+        const xs: number[] = [];
+        for (let iy = 0; iy <= NY; iy++)
+          for (let k = 0; k <= NT; k++) {
+            const th = Math.PI / 2 - ((Math.PI / 2 - 0.5) * k) / NT;
+            noseFrame(p, lay.noseZ0, y0 + ((y1 - y0) * iy) / NY, th, pos, n);
+            pos.addScaledVector(n, -0.03);
+            xs.push(pos.x);
+            b.vert([pos.x * side, pos.y, pos.z], [n.x * side, n.y, n.z], 0, 0, col, [0, 0, 0, 0]);
+          }
+        for (let iy = 0; iy < NY; iy++)
+          for (let k = 0; k < NT; k++) {
+            const a = base + iy * (NT + 1) + k, c = a + NT + 1;
+            if (xs[iy * (NT + 1) + k + 1] < xMin) continue;
+            if (side > 0) b.quad(a, c, c + 1, a + 1);
+            else b.quad(a, a + 1, c + 1, c);
+          }
+      }
     };
-    // strip bending up at the corners (small vertical LED bars)
-    for (let k = 0; k < 4; k++) put(lv.strip1 + 0.02 + k * 0.045, p.thetaB + 0.035, new BoxGeometry(0.03, 0.006, 0.05), 0x3a1418, LAMP.strip(o.end));
-    // headlamp cluster: dipped (round) + main (round), indicator (amber bar)
-    put(lv.strip1 + 0.1, p.thetaB + 0.12, new RoundedBoxGeometry(0.17, 0.01, 0.045, 1, 0.006), 0x4a4e54, LAMP.head(o.end, side));
-    put(lv.strip1 + 0.1, p.thetaB + 0.27, new RoundedBoxGeometry(0.1, 0.01, 0.04, 1, 0.006), 0x4a4e54, LAMP.main(o.end, side));
-    put(lv.strip1 + 0.21, p.thetaB + 0.06, new BoxGeometry(0.09, 0.008, 0.028), 0x5a3a10, LAMP.ind(o.end, side));
-    // black bezel behind the lamps
-    noseFrame(p, lay.noseZ0, lv.strip1 + 0.1, p.thetaB + 0.2, pos, n);
-    pos.addScaledVector(n, 0.001);
-    pos.x *= sx;
-    n.x *= sx;
-    B.get('plastic').add(new RoundedBoxGeometry(0.36, 0.006, 0.08, 2, 0.015), frameAt(pos, n), { color: 0x050506 });
+    strip(yD + h / 2 - 0.01, lv.screenTop + 0.02, -1);
+    strip(yD - h / 2 - 0.08, yD + h / 2, w / 2 + 0.03);
   }
-  // LED destination sign behind the top of the windscreen
-  const yD = lv.screenTop - 0.2;
-  noseFrame(p, lay.noseZ0, yD, Math.PI / 2, pos, n);
-  const dPos = pos.clone().addScaledVector(n, -0.11);
-  const dm = frameAt(dPos, n).multiply(mat(0, 0, 0, -Math.PI / 2));
-  B.get('display').add(new PlaneGeometry(0.82, 0.13), dm.clone().multiply(mat(0, 0, 0.002)), { rect: DISP.front });
-  B.get('plastic').add(new BoxGeometry(0.9, 0.18, 0.08), dm.clone().multiply(mat(0, 0, -0.042)), { color: 0x0a0a0b });
-  // fleet number, white numerals top right of the windscreen (behind the glass on the black band)
-  noseFrame(p, lay.noseZ0, yD + 0.02, Math.PI / 2 - 0.42, pos, n);
-  pos.addScaledVector(n, -0.03);
-  B.get('decal').add(new PlaneGeometry(0.2, 0.1), frameAt(pos, n).multiply(mat(0, 0, 0, -Math.PI / 2)), { rect: DISP.fleet });
+  // fleet number: white numerals right of the sign (seen from outside), on the inside of the glass
+  const yF = yD - 0.01;
+  const zF = screenZ(p, lay, yF) + 0.03;
+  B.get('decal').add(new PlaneGeometry(0.17, 0.085), mat(-0.66, yF, zF, -0.5, Math.PI), { rect: DISP.fleet });
 }
 
 /** Side marker / indicator repeaters near the module ends, low on the body (all modules). */

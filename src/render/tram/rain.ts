@@ -2,8 +2,8 @@
  * Windscreen water and wipers. A CPU "time since wiped" grid (128×64, metric windscreen space: 2.9 m × 1.75 m)
  * is uploaded as a texture; the windscreen shader (materials.ts, TRAM_RAIN) spawns procedural drops whose
  * appearance threshold is that age, so water accumulates with env.rain and is cleared exactly where the blades
- * swept. Two pantograph-type wipers parked horizontally low on the screen, blade geometry is projected onto the
- * curved glass every frame (no allocation).
+ * swept. One large wiper (photos: pivot low right of centre, parked leaning toward the left pillar), blade geometry
+ * projected onto the curved, raked glass every frame (no allocation).
  */
 import { BufferAttribute, BufferGeometry, DataTexture, DynamicDrawUsage, Group, type Material, Mesh, Vector3 } from 'three';
 import type { ModuleLayout, Profile, Row } from './body.ts';
@@ -13,13 +13,14 @@ const GW = 128, GH = 64;
 const MW = 2.9, MH = 1.75; // metric extent of the wipe map
 const MAX_AGE = 40; // "rain-seconds" encoded in the texture
 const CENTER = 1.45;
-const PARK = -Math.PI / 2 + 0.06;
+const PARK = 0.88; // parked leaning toward the tram's right-hand pillar (photos)
 
 interface Wiper {
   pivot: [number, number]; // metric (u, v)
   r0: number;
   r1: number;
   out: number; // end-of-stroke angle (rad from vertical)
+  park: number; // parked angle
   a: number; // current angle
   pa: number; // previous angle
 }
@@ -66,10 +67,7 @@ export class RainScreen {
       this.vCum[i] = i === 0 ? 0 : this.vCum[i - 1] + pt.distanceTo(prev);
       prev = pt;
     }
-    this.wipers = [
-      { pivot: [CENTER - 0.05, -0.05], r0: 0.08, r1: 0.98, out: 0.42, a: PARK, pa: PARK },
-      { pivot: [CENTER + 0.95, -0.05], r0: 0.08, r1: 0.98, out: 0.1, a: PARK, pa: PARK },
-    ];
+    this.wipers = [{ pivot: [CENTER - 0.3, -0.02], r0: 0.1, r1: 1.2, out: -0.9, park: PARK, a: PARK, pa: PARK }];
     for (const w of this.wipers) {
       const A = new Float32Array(GW * GH), R = new Float32Array(GW * GH);
       for (let j = 0; j < GH; j++)
@@ -231,7 +229,7 @@ export class RainScreen {
     } else this.angle = 0;
     for (const w of this.wipers) {
       w.pa = w.a;
-      w.a = PARK + (w.out - PARK) * this.angle;
+      w.a = w.park + (w.out - w.park) * this.angle;
     }
     if (this.angle !== this.prevAngle || this.dirty) {
       this.layoutBlades();

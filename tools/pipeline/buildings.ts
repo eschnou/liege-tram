@@ -23,6 +23,7 @@ import {
   signedAreaCCW,
 } from './geom.ts';
 import { OsmIndex, polygonsOf, type OsmPolygon, type Tags } from './osm.ts';
+import { cachedFetch } from './fetch.ts';
 
 const ROOF_SHAPES: Record<string, BuildingData['roof']['shape']> = {
   flat: 'flat',
@@ -43,6 +44,27 @@ const ROOF_SHAPES: Record<string, BuildingData['roof']['shape']> = {
 };
 
 const LEVEL_H = 3.1;
+
+/** French labels of Wikidata items (cached). */
+export async function wikidataLabels(ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const uniq = [...new Set(ids)].sort();
+  for (let i = 0; i < uniq.length; i += 50) {
+    const chunk = uniq.slice(i, i + 50);
+    const url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${chunk.join('|')}&props=labels&languages=fr|en&format=json`;
+    try {
+      const buf = await cachedFetch('wikidata', url, { timeoutMs: 60_000, retries: 3 }, 'json');
+      const j = JSON.parse(buf.toString('utf8')) as { entities?: Record<string, { labels?: Record<string, { value: string }> }> };
+      for (const [q, e] of Object.entries(j.entities ?? {})) {
+        const l = e.labels?.fr?.value ?? e.labels?.en?.value;
+        if (l) out.set(q, l.charAt(0).toUpperCase() + l.slice(1));
+      }
+    } catch (e) {
+      console.warn(`  wikidata labels unavailable: ${String(e)}`);
+    }
+  }
+  return out;
+}
 
 function isBuilding(t: Tags) {
   return !!t.building && t.building !== 'no' && !t['building:part'];
@@ -230,12 +252,49 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
 
   // Landmarks among outlines.
   const landmarks: LandmarkData[] = [];
+  const lmInfo = new Map<Candidate, { name: string; wikidata?: string; kind: string }>();
   for (const c of kept) {
     const t = c.tags;
     const notable = !!t.wikidata && (!!t.name || !!t['name:fr']);
     const heritage = !!t.name && (!!t.heritage || LANDMARK_KINDS.test(t.building) || !!t.historic || t.amenity === 'place_of_worship' || t.amenity === 'theatre');
     if (notable || (heritage && area(c.outer) > 300)) {
       c.landmarkId = `lm-${c.poly.id}`;
+      lmInfo.set(c, {
+        name: t.name ?? t['name:fr'],
+        wikidata: t.wikidata,
+        kind: t.building && t.building !== 'yes' ? t.building : t.amenity ?? t.tourism ?? t.historic ?? 'building',
+      });
+    }
+  }
+  // Unnamed outlines that contain a named POI node with a wikidata id (e.g. the railway=station node of
+  // Liège-Guillemins inside the station building): the largest containing outline becomes the landmark.
+  {
+    const keptIdx = new GridIndex<Candidate>(100);
+    for (const c of kept) {
+      const b = bboxOf(c.outer);
+      keptIdx.insert(c, b.minX, b.minZ, b.maxX, b.maxZ);
+    }
+    for (const n of ctx.corridor.nodes.values()) {
+      const t = n.tags;
+      if (!t?.wikidata || !t.name) continue;
+      if (!(t.railway === 'station' || t.public_transport === 'station' || t.amenity || t.tourism || t.historic || t.building)) continue;
+      const p = frame.toXZ(n.lat, n.lon);
+      const hosts = [...keptIdx.query(p[0], p[1], p[0], p[1])].filter((c) => pointInPolygon(p, c.outer, c.holes)).sort((a, b) => area(b.outer) - area(a.outer));
+      const host = hosts[0];
+      if (!host || host.landmarkId) continue;
+      host.landmarkId = `lm-${host.poly.id}`;
+      lmInfo.set(host, { name: t.name, wikidata: t.wikidata, kind: host.tags.building && host.tags.building !== 'yes' ? host.tags.building : t.railway ?? t.amenity ?? t.tourism ?? t.historic ?? 'building' });
+    }
+    // One landmark per wikidata item: outlines sharing an id are grouped under the largest one.
+    const byQ = new Map<string, Candidate[]>();
+    for (const [c, info] of lmInfo) if (info.wikidata) byQ.set(info.wikidata, [...(byQ.get(info.wikidata) ?? []), c]);
+    for (const group of byQ.values()) {
+      if (group.length < 2) continue;
+      group.sort((a, b) => area(b.outer) - area(a.outer));
+      for (const c of group.slice(1)) {
+        c.landmarkId = group[0].landmarkId;
+        lmInfo.delete(c);
+      }
     }
   }
 
@@ -341,16 +400,31 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
     });
     const ok = ip.length > 0 && top.length >= Math.max(1, Math.ceil(ip.length * 0.4));
     if (ok) {
-      const eavesAbs = quantile(top, top.length >= 6 ? 0.25 : 0.0);
-      const topAbs = quantile(top, 0.9);
+      // Glass / canopy roofs let part of the LiDAR through: use higher quantiles for them.
+      const glassy = kind === 'roof' || kind === 'train_station' || /glass/.test(t['roof:material'] ?? '');
+      const eavesAbs = quantile(top, top.length >= 6 ? (glassy ? 0.6 : 0.25) : 0.0);
+      const topAbs = quantile(top, glassy ? 0.98 : 0.9);
       const span = topAbs - eavesAbs;
       if (shape === 'flat' || (span < 1.3 && !shape)) {
         height = quantile(top, 0.6) - baseAbs;
         shape = 'flat';
+      } else if (!shape && span > 8 && !glassy && eavesAbs - baseAbs > 25) {
+        // Large spread: a sloping top (e.g. Tour Paradis' oblique cut) on compact footprints, otherwise a
+        // complex of mixed heights, which a single prism can only approximate (flat at the 60th percentile).
+        if (A < 2500) {
+          shape = 'skillion';
+          height = eavesAbs - baseAbs;
+          roofH = quantile(top, 0.98) - eavesAbs; // the high edge of a sloping top is thin
+        } else {
+          shape = 'flat';
+          height = quantile(top, 0.6) - baseAbs;
+        }
       } else {
         if (!shape) shape = A < 450 ? 'gabled' : 'hipped';
         height = eavesAbs - baseAbs;
-        roofH = th.roofH ?? span;
+        // A pitched roof is at most ~half the footprint's short side high; a larger spread means mixed
+        // volumes (annexes, courtyards), not a taller roof.
+        roofH = th.roofH ?? Math.min(span, 0.5 * Math.sqrt(A), 10);
       }
       src = 'lidar';
     }
@@ -414,21 +488,19 @@ export async function buildBuildings(ctx: Ctx, skyline: OsmIndex): Promise<Build
   });
   console.log(`  buildings: ${out.length} (lidar ${stats.lidar}, tag ${stats.tag}, levels ${stats.levels}, guess ${stats.guess})`);
 
-  // Landmark records (one per landmark outline).
-  for (const c of kept) {
-    if (!c.landmarkId) continue;
-    const t = c.tags;
+  // Landmark records (one per landmark; grouped outlines share it).
+  const labels = await wikidataLabels([...lmInfo.values()].map((i) => i.wikidata).filter((q): q is string => !!q));
+  for (const [c, info] of lmInfo) {
     const cen = centroid(c.outer);
     const myParts = out.filter((b) => b.landmarkId === c.landmarkId);
     const baseY = myParts.length ? Math.min(...myParts.map((b) => b.baseY)) : r2(ctx.grid.at(cen[0], cen[1]) - ctx.originAlt);
-    const lm: LandmarkData = {
-      id: c.landmarkId,
-      name: t.name ?? t['name:fr'] ?? c.poly.id,
-      kind: t.building && t.building !== 'yes' ? t.building : t.amenity ?? t.tourism ?? t.historic ?? 'building',
-      pos: [r2(cen[0]), baseY, r2(cen[1])],
-      outline: c.outer.map(rv2),
-    };
-    if (t.wikidata) lm.wikidata = t.wikidata;
+    const grouped = kept.filter((k) => k.landmarkId === c.landmarkId).length > 1;
+    // Grouped outlines (e.g. the palace wings) take the Wikidata label; otherwise the OSM name.
+    const name = (grouped && info.wikidata && labels.get(info.wikidata)) || info.name || (info.wikidata && labels.get(info.wikidata)) || c.poly.id;
+    const lm: LandmarkData = { id: c.landmarkId!, name, kind: info.kind, pos: [r2(cen[0]), baseY, r2(cen[1])], outline: c.outer.map(rv2) };
+    if (info.wikidata) lm.wikidata = info.wikidata;
+    // Label buildings with the landmark name when they have none.
+    for (const b of myParts) if (!b.name && grouped) b.name = name;
     landmarks.push(lm);
   }
   return { buildings: out, landmarks };

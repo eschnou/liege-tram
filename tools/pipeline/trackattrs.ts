@@ -132,6 +132,9 @@ export async function buildTrackData(ctx: Ctx, seg: SegmentTrack, lineIdx: OsmIn
   const sr = pts.map((p, i) => {
     const t = tagAt(i);
     if (t.embedded === 'yes' && t.psv !== 'no') return 1;
+    // Rails embedded in setts / asphalt (not a grass or slab reservation): the paved zone is open to
+    // buses, taxis, deliveries (OSM maps these as pedestrian zones, not as roads on the tracks).
+    if (surfVals[i] === 'paved' || surfVals[i] === 'asphalt') return 1;
     for (const { a, b, r } of segIdx.query(p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8)) {
       const dx = b[0] - a[0];
       const dz = b[1] - a[1];

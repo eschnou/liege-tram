@@ -3,9 +3,10 @@
  * See docs in the module files: body.ts (shell), interior.ts (saloon), cab.ts (driver's cab), running.ts
  * (bogies, pantograph, bellows), rain.ts (windscreen water + wipers).
  */
-import { type BufferGeometry, Color, Group, PointLight, type Material, Mesh, Object3D, PerspectiveCamera, type Scene, SpotLight, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { type BufferGeometry, Color, Group, Matrix4, PointLight, type Material, Mesh, Object3D, PerspectiveCamera, type Scene, SpotLight, type WebGLRenderer, WebGLRenderTarget } from 'three';
 import type { EnvState, QualitySettings, TramControlState, TramSpec, TramState } from '../../core/contracts.ts';
-import { buildShell, flipBuckets, layoutModules, makeProfile, type ModuleLayout, type Profile } from './body.ts';
+import { archArc, buildShell, flipBuckets, layoutModules, makeProfile, type ModuleLayout, type Profile } from './body.ts';
+import { LIV, NOSE } from './livery.ts';
 import { Buckets } from './geom.ts';
 import { LAMP, PANEL } from './lamps.ts';
 import {
@@ -15,11 +16,12 @@ import {
   disposeInstanceMaterials,
   instanceMaterials,
   type InstanceMaterials,
+  liveryDepthMaterial,
   sharedMaterials,
   type SharedMaterials,
   type TramUniforms,
 } from './materials.ts';
-import { CabScreens, displayCanvas, interiorAtlas, type CabReadout } from './textures.ts';
+import { CabScreens, DISP, displayCanvas, interiorAtlas, type CabReadout } from './textures.ts';
 import { buildInterior } from './interior.ts';
 import { buildCabStatic, buildFront, buildSideMarkers, createCabRig, type CabRig } from './cab.ts';
 import { Bellows, bogieIntoBuckets, buildBogie, buildRoof, Pantograph, type BogieRig } from './running.ts';
@@ -34,6 +36,11 @@ export interface TramModelOptions {
   nextStops?: string[];
   /** Contact wire height above rail, m. */
   wireHeight?: number;
+  /**
+   * Optional: track heading (yaw, same convention as ModulePose.yaw) at arc length s, used to turn the bogies under
+   * the bodies in curves. Without it the bogie yaw is estimated from the module poses.
+   */
+  trackYaw?: (s: number) => number;
 }
 
 export interface TramModel {
@@ -119,6 +126,21 @@ function releaseGeometry(spec: TramSpec, q: QualitySettings, variant: string): v
 
 // ───────── model ─────────
 
+const ROLL_H = 0.55; // roll centre height above the floor-level module origin, m
+const moduleX: number[] = [];
+
+/** Heading along the vehicle (distance x from the nose), interpolated between module headings at their centres. */
+function headingAlong(state: TramState, x: number): number {
+  const ms = state.modules;
+  if (!moduleX.length || moduleX.length !== ms.length) return ms[0]?.yaw ?? 0;
+  let i = 0;
+  while (i < ms.length - 2 && x > moduleX[i + 1]) i++;
+  const t = Math.max(0, Math.min(1, (x - moduleX[i]) / (moduleX[i + 1] - moduleX[i] || 1)));
+  let d = ms[i + 1].yaw - ms[i].yaw;
+  d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+  return ms[i].yaw + d * t;
+}
+
 const DEFAULT_STOPS = ['Pont d\'Avroy', 'Opéra', 'Place Saint-Lambert', 'Féronstrée', 'Pont Maghin', 'Coronmeuse'];
 
 export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: TramModelOptions = {}): TramModel {
@@ -129,6 +151,15 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
   const { profile, layouts } = geo;
   const lv = profile.lv;
   const FL = spec.floorHeight;
+  {
+    moduleX.length = 0;
+    let acc = 0;
+    for (const L of spec.moduleLengths) {
+      moduleX.push(acc + L / 2);
+      acc += L;
+    }
+  }
+  void NOSE;
 
   const texSize = Math.min(2048, quality.textureSize);
   const wipeTex = createWipeTexture(128, 64);
@@ -141,6 +172,18 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     nextStops: opts.nextStops ?? DEFAULT_STOPS,
   });
   const screens = full ? new CabScreens(Math.min(1024, texSize)) : null;
+  U.uLogo.value = displayTex;
+  U.uLogoTec.value.set(...DISP.tec);
+  U.uLogoCaf.value.set(...DISP.caf);
+  U.uLogoFleet.value.set(...DISP.fleetSide);
+  {
+    // lateral arch-centre distance at the mask (small TEC, CAF) and at the cap grille row
+    const r = { s: 0, x: 0, y: 0, nx: 0, ny: 0, b: 0 };
+    let yG = LIV.capY;
+    for (const d of profile.dense) if (d.s <= profile.sCap - 0.2) yG = d.y;
+    void r;
+    U.uLivW.value.set(archArc(profile, 1.08), archArc(profile, yG));
+  }
   const S: SharedMaterials = sharedMaterials(quality);
   const M: InstanceMaterials = instanceMaterials(quality, U, {
     interior: interiorAtlas(full ? texSize : Math.min(512, texSize)),
@@ -164,15 +207,24 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
 
   const root = new Group();
   root.name = `tram-${variant}`;
+  /** module pose groups (on the track) and, inside, the swaying/leaning car bodies */
   const moduleGroups: Group[] = [];
+  const bodyGroups: Group[] = [];
+  const bodyMats: Matrix4[] = [];
   let meshes = 0;
+  const depthMat = liveryDepthMaterial();
   layouts.forEach((lay, i) => {
     const g = new Group();
     g.name = `module-${i}`;
     g.rotation.order = 'YXZ';
+    const sw = new Group();
+    sw.name = `body-${i}`;
+    g.add(sw);
     const body = new Group();
     body.position.y = -FL;
-    g.add(body);
+    sw.add(body);
+    bodyGroups.push(sw);
+    bodyMats.push(new Matrix4());
     for (const [k, bg] of geo.modules[i].parts) {
       const mesh = new Mesh(bg, matFor(k));
       mesh.name = k;
@@ -180,6 +232,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
       mesh.castShadow = quality.shadows && opaque && k !== 'lamp' && k !== 'display';
       mesh.receiveShadow = quality.shadows && opaque;
       if (k === 'glass' || k === 'screen') mesh.renderOrder = 2;
+      if (k === 'black' || k === 'interior') mesh.customDepthMaterial = depthMat;
       body.add(mesh);
       meshes++;
     }
@@ -189,6 +242,8 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
 
   // running gear
   const bogies: BogieRig[] = [];
+  /** per bogie: module index, local z (tram frame), offset from the nose */
+  const bogieInfo: { m: number; z: number; x: number; single: boolean }[] = [];
   layouts.forEach((lay, i) => {
     if (!full) return;
     for (const b of lay.bogies) {
@@ -196,13 +251,16 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
       rig.root.position.set(0, -FL, b.z);
       moduleGroups[i].add(rig.root);
       bogies.push(rig);
+      bogieInfo.push({ m: i, z: b.z, x: spec.bogieOffsets[b.index], single: lay.bogies.length === 1 });
       meshes += rig.meshes;
     }
   });
-  const pantoModule = layouts.findIndex((l) => l.kind === 'short');
+  // photos: single-arm pantograph on the first long passenger module, near its rear end
+  const pantoModule = layouts.findIndex((l) => l.kind === 'long');
+  const pm = pantoModule >= 0 ? pantoModule : 0;
   const panto = new Pantograph(profile, S, cheap, opts.wireHeight ?? 5.9);
-  panto.root.position.set(0, -FL, 0);
-  moduleGroups[pantoModule >= 0 ? pantoModule : 0].add(panto.root);
+  panto.root.position.set(0, -FL, layouts[pm].L / 2 - 1.55);
+  bodyGroups[pm].add(panto.root);
   meshes += 4;
   const bellows = new Bellows(profile, layouts, S.plastic, cheap);
   root.add(bellows.mesh);
@@ -218,26 +276,26 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     cab = full ? createCabRig(profile, lay0, { interior: M.interior, stainless: M.stainless, lamp: M.lamp, plastic: S.plastic, metal: S.metal }, cheap) : null;
     if (cab) {
       cab.root.position.y = -FL;
-      moduleGroups[0].add(cab.root);
+      bodyGroups[0].add(cab.root);
       meshes += cab.meshes;
       cabEye.position.set(cab.eye.x, cab.eye.y - FL, cab.eye.z);
-    } else cabEye.position.set(0, 1.9 - FL, -lay0.L / 2 + 1.6);
-    moduleGroups[0].add(cabEye);
+    } else cabEye.position.set(0, 1.82 - FL, -lay0.L / 2 + 1.32);
+    bodyGroups[0].add(cabEye);
     rain = full ? new RainScreen(profile, lay0, wipeTex, S.plastic, cheap) : null;
     if (rain) {
       rain.root.position.y = -FL;
-      moduleGroups[0].add(rain.root);
+      bodyGroups[0].add(rain.root);
       meshes += rain.meshes;
     }
     // rear cab wiper (parked, not animated)
     const rainRear = new RainScreen(profile, lay0, null, S.plastic, true);
     rainRear.root.position.y = -FL;
     rainRear.root.rotation.y = Math.PI;
-    moduleGroups[layouts.length - 1].add(rainRear.root);
+    bodyGroups[layouts.length - 1].add(rainRear.root);
     if (!full) {
       const rf = new RainScreen(profile, lay0, null, S.plastic, true);
       rf.root.position.y = -FL;
-      moduleGroups[0].add(rf.root);
+      bodyGroups[0].add(rf.root);
       meshes += rf.meshes;
     }
     meshes += rainRear.meshes;
@@ -257,12 +315,12 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
   const placeSpots = (end: number) => {
     if (end === spotEnd) return;
     spotEnd = end;
-    const g = moduleGroups[end === 0 ? 0 : layouts.length - 1];
+    const g = bodyGroups[end === 0 ? 0 : layouts.length - 1];
     const L = layouts[end === 0 ? 0 : layouts.length - 1].L;
     const dir = end === 0 ? -1 : 1;
     spots.forEach((s, k) => {
       const x = nSpots === 1 ? 0 : k === 0 ? -0.75 : 0.75;
-      s.position.set(x, lv.strip1 + 0.12 - FL, dir * (L / 2 - 0.12));
+      s.position.set(x, 1.12 - FL, dir * (L / 2 - 0.3));
       s.target.position.set(x * 1.3, -FL, dir * (L / 2 + 22));
       g.add(s);
       g.add(s.target);
@@ -275,7 +333,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
   if (full && cab && quality.maxDynamicLights >= 8) {
     cabLamp = new PointLight(0xfff2e0, 0, 3.5, 2);
     cabLamp.position.set(0, lv.roof - 0.5 - FL, cab.eye.z + 0.35);
-    moduleGroups[0].add(cabLamp);
+    bodyGroups[0].add(cabLamp);
   }
 
   // mirror cameras (rear-view camera pods → cab monitors)
@@ -285,11 +343,11 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     for (let k = 0; k < 2; k++) {
       const cam = new PerspectiveCamera(38, 4 / 3, 0.3, 300);
       const side = k === 0 ? -1 : 1;
-      cam.position.set(side * (lv.W + 0.2), lv.winTop + 0.35 - FL, layouts[0].bulkhead + 0.2);
+      cam.position.set(side * (lv.W + 0.1), lv.winTop + 0.25 - FL, -layouts[0].L / 2 + 2.05);
       cam.rotation.set(-0.08, side < 0 ? -2.95 : 2.95, 0);
       cam.rotation.order = 'YXZ';
       cam.rotation.set(-0.08, side < 0 ? Math.PI - 0.12 : -Math.PI + 0.12, 0);
-      moduleGroups[0].add(cam);
+      bodyGroups[0].add(cam);
       mirrorCams.push(cam);
     }
   }
@@ -297,7 +355,7 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
   // ───────── per-frame state ─────────
   const lampCol = U.uLamp.value;
   const C_WHITE = new Color(1, 0.96, 0.9);
-  const C_PINK = new Color(1.0, 0.18, 0.32);
+  const C_LED = new Color(1.0, 0.97, 0.92);
   const C_RED = new Color(1, 0.01, 0.02);
   const C_AMBER = new Color(1, 0.42, 0.02);
   const C_GREEN = new Color(0.15, 1, 0.25);
@@ -323,14 +381,36 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
     U.uTime.value = t;
     // module poses
     const n = Math.min(moduleGroups.length, state.modules.length);
+    // body sway (state.sway > 0 = displaced to the left) and lean about a roll centre near the bogie top
+    const sway = state.sway;
+    const lean = sway * 0.55;
     for (let i = 0; i < n; i++) {
       const p = state.modules[i];
       const g = moduleGroups[i];
       g.position.set(p.pos[0], p.pos[1], p.pos[2]);
       g.rotation.set(p.pitch, p.yaw, p.roll);
       g.updateMatrix();
+      const b = bodyGroups[i];
+      b.rotation.z = lean;
+      b.position.set(-sway + Math.sin(lean) * ROLL_H, (1 - Math.cos(lean)) * ROLL_H, 0);
+      b.updateMatrix();
+      bodyMats[i].multiplyMatrices(g.matrix, b.matrix);
     }
-    bellows.update(moduleGroups);
+    bellows.update(bodyMats);
+    // bogie yaw relative to the body: track heading at the bogie minus the module heading
+    for (let k = 0; k < bogies.length; k++) {
+      const bi = bogieInfo[k];
+      const m = state.modules[bi.m];
+      if (!m) continue;
+      let yaw: number;
+      if (opts.trackYaw && state.bogies.length > k) yaw = opts.trackYaw(state.bogies[k]);
+      // without track access: a module standing on a single bogie is aligned with the track at that bogie (core
+      // articulation model), so only multi-bogie modules show a relative yaw
+      else yaw = bi.single ? m.yaw : headingAlong(state, bi.x);
+      let d = yaw - m.yaw;
+      d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+      bogies[k].root.rotation.y = Math.max(-0.25, Math.min(0.25, d));
+    }
     // wheels
     wheelAngle += (state.v * dt) / (spec.wheelDiameter / 2);
     wheelAngle %= Math.PI * 2;
@@ -353,8 +433,11 @@ export function createTramModel(spec: TramSpec, quality: QualitySettings, opts: 
       setLamp(LAMP.head(trail, r), C_WHITE, 0);
       setLamp(LAMP.main(trail, r), C_WHITE, 0);
     }
-    setLamp(LAMP.strip(lead), C_PINK, 1.0);
-    setLamp(LAMP.strip(trail), C_RED, braking ? 3.2 : 1.1);
+    // LED corner lines: white at the leading end, red at the trailing end (brighter when braking)
+    setLamp(LAMP.strip(lead), C_LED, 2.2);
+    setLamp(LAMP.strip(trail), C_RED, braking ? 4.5 : 1.6);
+    setLamp(LAMP.tail(lead), C_RED, 0);
+    setLamp(LAMP.tail(trail), C_RED, braking ? 9 : 3.5);
     blinkPhase = (blinkPhase + dt * 1.5) % 1;
     const blink = blinkPhase < 0.5;
     // indicators follow the vehicle's own flash cycle (the same one the relay click is tied to)
