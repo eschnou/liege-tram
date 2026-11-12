@@ -3,13 +3,17 @@
  * trams of the simulation, and passengers inside the player's tram.
  *
  * Draw calls: one BatchedMesh for every vehicle (all body types and both LODs, per-instance paint / lights / wheels
- * in a float data texture), one BatchedMesh for every figure and accessory (analytic skeleton posed in the vertex
- * shader), one instanced mesh of additive light pools, plus the cheap tram models of the AI trams.
+ * in a float data texture), the crowd (people/: baked Microsoft Rocketbox characters, GPU-skinned from a bone texture,
+ * all characters × 3 LODs + hand-held props in one BatchedMesh, plus one instanced mesh of contact shadows), one
+ * BatchedMesh for the accessories (dog, pram, wheelchair, suitcase — and the procedural stand-in figures used until the
+ * people assets have loaded, or if they are missing), one instanced mesh of additive light pools, plus the cheap tram
+ * models of the AI trams. People assets load lazily after the world is built (`lifeRender.peopleReady()`).
  * `update` writes the instance matrices and data texels straight from the simulation's typed arrays (interpolated
  * with `life.blend(sim.alpha)`); per-agent render state (wheel angle, gait phase, appearance) lives in fixed typed
  * arrays indexed by id (no allocation per frame).
  *
- * Debug: `window.lifeRender.stats()` (instances per LOD, triangles in the camera frustum, update cost).
+ * Debug: `window.lifeRender.stats()` (instances per LOD, triangles in the camera frustum, update cost), `lineup({ what:
+ * 'cast' | 'figures' | 'vehicles', … })`, `crowdFill(v)` (street-light fill on people); dev/world-life.ts `window.people`.
  */
 import { BatchedMesh, Frustum, Group, Matrix4, Sphere, type BufferGeometry, type Material } from 'three';
 import { PedFlag, PedKind, PedState, VehicleFlag, VehicleKind, type CityLife } from '../../../core/life/index.ts';
@@ -24,8 +28,11 @@ import { InstanceData } from './shaderUtil.ts';
 import { FIG_TEXELS, writeAccessory, writeFigurePose, type FigureIn } from './pose.ts';
 import { SurfaceLift } from './surface.ts';
 import { OtherTrams, passengerSpots } from './trams.ts';
-import { ARTIC, buildVehicleGeometries, VT, VT_COUNT, wheelInfo } from './vehicleGeo.ts';
+import { ARTIC, buildVehicleGeometries, SCOOTER, VT, VT_COUNT, wheelInfo } from './vehicleGeo.ts';
 import { createVehicleMaterial, createVehicleDepthMaterial } from './vehicleMat.ts';
+import { loadPeople } from './people/assets.ts';
+import { ACT, Crowd, HOLD, POOL, type PersonIn } from './people/crowd.ts';
+import { createCrowdMaterials, CROWD_TEXELS } from './people/material.ts';
 
 const SLOT_BITS = 11;
 const SLOTS = 1 << SLOT_BITS; // per-agent state table size (ids hashed by their low bits)
@@ -231,6 +238,38 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   P.mesh.customDepthMaterial = pMats.depth;
   group.add(P.mesh);
 
+  // ── crowd: real people (baked Rocketbox characters), loaded lazily; the procedural figures stand in until then
+  const crowdCap = pCap + vCap + paxCap;
+  const crowdData = new InstanceData(Math.max(1, crowdCap * 3), CROWD_TEXELS);
+  disposables.push(crowdData.texture);
+  let crowd: Crowd | null = null;
+  let crowdUniforms: Record<string, import('three').IUniform> | null = null;
+  let disposed = false;
+  // `globalThis.LIFE_PEOPLE = false` before the part is built keeps the procedural figures (A/B measurements)
+  const wantPeople = (globalThis as { LIFE_PEOPLE?: boolean }).LIFE_PEOPLE !== false;
+  const crowdLoad = (wantPeople ? loadPeople(quest, ctx.renderer.capabilities.getMaxAnisotropy()) : Promise.reject(new Error('disabled')))
+    .then((A) => {
+      if (disposed) {
+        A.dispose();
+        return;
+      }
+      const msaa = (ctx.renderer.getContext().getContextAttributes()?.antialias ?? false) && !quest;
+      const cm = createCrowdMaterials(crowdData, A.bones, A.atlas, env, A.manifest.bones.length, msaa);
+      crowdUniforms = cm.uniforms;
+      const c = new Crowd(A, crowdCap, crowdData, cm.material, quest);
+      c.mesh.castShadow = shadows;
+      c.mesh.receiveShadow = shadows;
+      c.mesh.customDepthMaterial = cm.depth;
+      group.add(c.mesh, c.blobs);
+      disposables.push(cm.material, cm.depth, c, A);
+      crowd = c;
+    })
+    .catch((e: unknown) => console.warn('life: people assets unavailable, keeping procedural figures', e));
+  const pin: PersonIn = { key: 0, slot: 0, seed: 0, pool: 0, act: 0, hold: 0, v: 0, phase: 0, d2: 0, backpack: false, umbrella: 0, char: -1, dist: -1 };
+  const iRider0 = pCap, iPax0 = pCap + vCap;
+  const poolOf = (kind: number) =>
+    kind === PedKind.Child ? POOL.child : kind === PedKind.Elderly ? POOL.elderly : kind === PedKind.Jogger ? POOL.jogger : kind === PedKind.Student ? POOL.student : POOL.adult;
+
   // ── light pools
   const pools = life ? createPools(vCap, { ...env, uFogDensity: env.uFogDensity }) : null;
   if (pools) {
@@ -431,14 +470,35 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     }
     return { instances: n, triangles: tris };
   }
+  function crowdInView(c: Crowd, camera: import('three').PerspectiveCamera): { instances: number; triangles: number } {
+    projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projView);
+    const tmp = new Matrix4();
+    return c.triangles((i) => {
+      c.mesh.getMatrixAt(i, tmp);
+      sph.center.setFromMatrixPosition(tmp);
+      sph.center.y += 0.9;
+      sph.radius = 1.2;
+      return frustum.intersectsSphere(sph);
+    });
+  }
   const debug = {
+    /** resolves when the people assets are loaded (or failed) */
+    peopleReady: () => crowdLoad.then(() => !!crowd),
+    crowd: () => crowd,
+    /** street-light fill on people at night (irradiance scale, default 1) */
+    crowdFill(v: number) {
+      if (crowdUniforms) crowdUniforms.uLampFill.value = v;
+      return v;
+    },
     stats() {
       const cam = lastCamera;
       const v = V && cam ? inViewTris(V, cam) : { instances: 0, triangles: 0 };
       const p = cam ? inViewTris(P, cam) : { instances: 0, triangles: 0 };
+      const cr = crowd && cam ? crowdInView(crowd, cam) : null;
       return {
-        counters: { ...counters, lod: [...counters.lod] },
-        inView: { vehicles: v, figures: p, aiTramsVisible: trams.visibleCount() },
+        counters: { ...counters, lod: [...counters.lod], crowd: crowd ? { ...crowd.counters, lod: [...crowd.counters.lod] } : 'loading' },
+        inView: { vehicles: v, figures: p, crowd: cr, aiTramsVisible: trams.visibleCount() },
         updateMs: +updateMs.toFixed(3),
         buildMs: Math.round(tBuild1 - tBuild0),
         surfaceMs: Math.round(tSurf - tBuild0),
@@ -453,8 +513,8 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
      * Static line-up for close-up checks (replaces the simulated agents until `lineup(null)`):
      * lineup({ x, z, yaw, what: 'figures' | 'vehicles', flags, speed }) — figures walk on the spot at `speed`.
      */
-    lineup(o: { x: number; z: number; yaw?: number; what?: 'figures' | 'vehicles'; flags?: number; speed?: number } | null) {
-      lineup = o ? { x: o.x, z: o.z, yaw: o.yaw ?? 0, what: o.what ?? 'figures', flags: o.flags ?? 0, speed: o.speed ?? 1.3, t: 0 } : null;
+    lineup(o: { x: number; z: number; yaw?: number; what?: 'figures' | 'vehicles' | 'cast'; flags?: number; speed?: number; spacing?: number; clip?: string; only?: number; turn?: number; lod?: number } | null) {
+      lineup = o ? { x: o.x, z: o.z, yaw: o.yaw ?? 0, what: o.what ?? 'figures', flags: o.flags ?? 0, speed: o.speed ?? 1.3, t: 0, spacing: o.spacing ?? 0.95, clip: o.clip ?? 'idle', only: o.only ?? -1, turn: o.turn ?? 0, lod: o.lod ?? -1 } : null;
       return lineup ? 'on' : 'off';
     },
     /** freeze the line-up clock at t seconds (null: run again) */
@@ -473,7 +533,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   const p1Dist2 = (quest ? 22 : 60) ** 2;
   const pMax2 = (quest ? 160 : 300) ** 2;
 
-  let lineup: { x: number; z: number; yaw: number; what: 'figures' | 'vehicles'; flags: number; speed: number; t: number } | null = null;
+  let lineup: { x: number; z: number; yaw: number; what: 'figures' | 'vehicles' | 'cast'; flags: number; speed: number; t: number; spacing: number; clip: string; only: number; turn: number; lod: number } | null = null;
   const lineLook = newLook();
   let lineupFrozen: number | null = null;
   function renderLineup(dt: number): void {
@@ -484,7 +544,13 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     if (V) for (let i = 0; i < V.cur.length; i++) hide(V, i);
     const rx = Math.cos(L.yaw), rz = -Math.sin(L.yaw);
     const at = (k: number, sp: number) => [L.x + rx * k * sp, L.z + rz * k * sp] as const;
-    if (L.what === 'figures') {
+    if (crowd) {
+      crowd.begin(timeNow, dt);
+      crowd.hideAll();
+    }
+    if (crowd && L.what !== 'vehicles') {
+      lineupCrowd(crowd, L, at);
+    } else if (L.what === 'figures') {
       const list: [number, number, number, number][] = [
         // kind, mode, gesture, accessory geometry (-1 none)
         [PedKind.Adult, MODE.walk, 0, -1], [PedKind.Adult, MODE.walk, 0, -1], [PedKind.Child, MODE.walk, 0, -1], [PedKind.Elderly, MODE.walk, 0, -1],
@@ -576,6 +642,81 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     }
     vData.texture.needsUpdate = true;
     pData.texture.needsUpdate = true;
+    crowd?.end();
+  }
+
+  /** Line-up of the real people: 'cast' = every character once; 'figures' = every activity and prop. */
+  function lineupCrowd(c: Crowd, L: NonNullable<typeof lineup>, at: (k: number, sp: number) => readonly [number, number]): void {
+    const fx = -Math.sin(L.yaw), fz = -Math.cos(L.yaw);
+    const cam = lastCamera;
+    const d2of = (x: number, z: number) => (cam ? (x - cam.position.x) ** 2 + (z - cam.position.z) ** 2 : 0);
+    const put = (k: number, x: number, z: number, o: Partial<PersonIn>, yaw = L.yaw) => {
+      pin.key = 880000 + k; pin.slot = 3600 + k; pin.seed = 1000 + k * 7919; pin.pool = POOL.adult; pin.act = ACT.stand; pin.hold = HOLD.none;
+      pin.v = 0; pin.phase = 0; pin.backpack = false; pin.umbrella = umbrellaColour(5); pin.char = -1; pin.dist = -1;
+      Object.assign(pin, o);
+      pin.d2 = L.lod >= 0 ? [0, 30 * 30, 100 * 100][L.lod] : d2of(x, z);
+      const seated = pin.act === ACT.sit || pin.act === ACT.wheel;
+      const y = ground.heightAt(x, z) + surf.lift(x, z) + (seated ? (pin.act === ACT.wheel ? 0.51 : 0.47) : pin.act === ACT.scooter ? SCOOTER.deckY : 0);
+      c.person(k, pin, x, y, z, yaw);
+      pin.dist = -1;
+    };
+    const walkClip = L.clip === 'walk' || L.clip === 'run';
+    const move = walkClip ? L.t * L.speed : 0;
+    if (L.what === 'cast') {
+      const n = c.characters;
+      const py = L.yaw + L.turn;
+      const mx = -Math.sin(py) * move, mz = -Math.cos(py) * move;
+      for (let k = 0; k < n; k++) {
+        if (L.only >= 0 && k !== L.only) continue;
+        let [x, z] = L.only >= 0 ? at(0, 0) : at(k - (n - 1) / 2, L.spacing);
+        x += mx;
+        z += mz;
+        const act = L.clip === 'run' ? ACT.run : walkClip ? ACT.walk : L.clip === 'sit' ? ACT.sit : L.clip === 'rail' ? ACT.rail : ACT.stand;
+        put(k, x, z, { char: k, seed: 4242 + k, act, v: walkClip ? L.speed : 0, dist: walkClip ? move : -1, hold: L.clip === 'phone' ? HOLD.phone : L.clip === 'umbrella' ? HOLD.umbrella : HOLD.none }, py);
+      }
+      return;
+    }
+    type Row = [pool: number, act: number, hold: number, acc: number, v: number, backpack?: boolean];
+    const list: Row[] = [
+      [POOL.adult, ACT.walk, HOLD.none, -1, 1.25], [POOL.adult, ACT.walk, HOLD.none, -1, 1.6], [POOL.child, ACT.walk, HOLD.none, -1, 1.1], [POOL.elderly, ACT.walk, HOLD.none, -1, 0.95],
+      [POOL.jogger, ACT.run, HOLD.none, -1, 2.8], [POOL.adult, ACT.walk, HOLD.leash, G_DOG, 1.2], [POOL.adult, ACT.walk, HOLD.pram, G_PRAM, 1.1],
+      [POOL.adult, ACT.wheel, HOLD.none, G_CHAIR, 0.8], [POOL.adult, ACT.walk, HOLD.suitcase, G_CASE, 1.25], [POOL.student, ACT.walk, HOLD.none, -1, 1.3, true],
+      [POOL.adult, ACT.walk, HOLD.umbrella, -1, 1.2], [POOL.adult, ACT.stand, HOLD.phone, -1, 0], [POOL.adult, ACT.stand, HOLD.none, -1, 0],
+      [POOL.adult, ACT.sit, HOLD.none, -1, 0], [POOL.rider, ACT.cycle, HOLD.none, -2, 4.5], [POOL.rider, ACT.scooter, HOLD.none, -3, 4], [POOL.adult, ACT.rail, HOLD.none, -1, 0],
+    ];
+    const rx2 = Math.cos(L.yaw), rz2 = -Math.sin(L.yaw);
+    list.forEach(([pool, act, hold, acc, v, bp], k) => {
+      const [x, z] = at(k - list.length / 2, 1.7);
+      const crank = (L.t * v) / 5.6;
+      put(k, x, z, { pool, act, hold, v: act === ACT.cycle || act === ACT.scooter ? 0 : v, backpack: !!bp, phase: act === ACT.cycle ? crank : L.t * v });
+      const sc = c.scaleOf(3600 + k);
+      const ia = list.length + k;
+      if (acc >= 0) {
+        let ax = x, az = z;
+        if (acc === G_DOG) {
+          const lx = -0.27 * sc - 0.42, lz = -0.26 * sc - 0.62;
+          ax = x + rx2 * lx - fx * lz;
+          az = z + rz2 * lx - fz * lz;
+        }
+        if (acc === G_PRAM) { ax = x + fx * (0.42 * sc + 0.38); az = z + fz * (0.42 * sc + 0.38); }
+        if (acc === G_CASE) { ax = x - fx * (0.2 * sc + 0.47) + rx2 * 0.3 * sc; az = z - fz * (0.2 * sc + 0.47) + rz2 * 0.3 * sc; }
+        pose(M, ax, ground.heightAt(ax, az) + surf.lift(ax, az), az, L.yaw, 0, 0);
+        P.mesh.setMatrixAt(ia, M);
+        if (acc === G_DOG) writeAccessory(pData.data, ia, MODE.dog, ((L.t * v) / 0.95) % 1, v, 0.3, 1, 0x6a4a2a, 0xd8c8a8, 0, 0xb02a22);
+        else writeAccessory(pData.data, ia, MODE.object, L.t * v, v, 0, 1, 0, 0, acc === G_PRAM ? 0x22252b : 0x1a1b1e, acc === G_CASE ? 0x2a2c30 : 0x222222);
+        show(P, ia, acc);
+      }
+      if (acc <= -2 && V) {
+        const type = acc === -2 ? VT.bicycle : VT.scooter;
+        const sl = SLOTS - 1 - k;
+        initVehicleSlot(sl, 777000 + k, type === VT.bicycle ? VehicleKind.Bicycle : VehicleKind.Scooter, 12345 + k);
+        vs.roll[sl] = -(L.t * v) / wheelInfo(type).R;
+        pose(M, x, ground.heightAt(x, z), z, L.yaw, 0, 0);
+        V.mesh.setMatrixAt(k, M);
+        writeVehicleData(k, sl, L.flags);
+        show(V, k, type * 2);
+      }
+    });
   }
 
   function update(frame: WorldFrame): void {
@@ -599,6 +740,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     cold = coldness(es.dayOfYear, es.timeOfDay);
     counters.vehicles = counters.vehNear = counters.trailers = counters.figures = counters.accessories = counters.riders = counters.passengers = 0;
     counters.lod[0] = counters.lod[1] = counters.lod[2] = 0;
+    crowd?.begin(frame.time, dt);
 
     if (life && V) {
       const b = life.blend(sim.alpha);
@@ -611,6 +753,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           hide(V, inst);
           hide(V, instT);
           hide(P, instR);
+          crowd?.hide(iRider0 + i);
           blob(inst, M, 0, 0);
           blob(instT, M, 0, 0);
           if (poolAttr) poolAttr.setXYZW(i, 0, 0, 0, 0);
@@ -657,6 +800,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           hide(V, inst);
           hide(V, instT);
           hide(P, instR);
+          crowd?.hide(iRider0 + i);
           blob(inst, M, 0, 0);
           blob(instT, M, 0, 0);
           if (poolAttr) poolAttr.setXYZW(i, 0, 0, 0, 0);
@@ -715,7 +859,15 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           pools!.setMatrixAt(i, pose(M, cx, y + 0.03, cz, yaw, slope, 0));
         }
         // rider
-        if (two) {
+        if (two && crowd) {
+          hide(P, instR);
+          const bike = type === VT.bicycle;
+          pin.key = 0x10000000 + id; pin.slot = 2048 + (id & 1023); pin.seed = (id * 2654435761) >>> 0; pin.pool = POOL.rider;
+          pin.act = bike ? ACT.cycle : ACT.scooter; pin.hold = HOLD.none; pin.v = speed; pin.phase = vs.dist[s] / 5.6; pin.d2 = d2;
+          pin.backpack = hash01(id, 14) < 0.3; pin.umbrella = 0; pin.char = -1;
+          crowd.person(iRider0 + i, pin, x, y + (bike ? 0 : SCOOTER.deckY), z, yaw, vs.broll[s]);
+          counters.riders++;
+        } else if (two) {
           const look = vs.rLook[s];
           pose(M, x, y, z, yaw, slope, vs.broll[s]);
           P.mesh.setMatrixAt(instR, M);
@@ -724,7 +876,10 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           writeFigure(instR, look, crank - Math.floor(crank), speed, bike ? MODE.cycle : MODE.scooter, look.gest & GEST.shortSleeves, look.opts & ~((1 << OPT.coat) | (1 << OPT.skirt) | (1 << OPT.handbag)), 0, hash01(id, 2), look.accent);
           show(P, instR, G_HUMAN + (d2 < p0Dist2 ? 0 : d2 < p1Dist2 ? 1 : 2));
           counters.riders++;
-        } else hide(P, instR);
+        } else {
+          hide(P, instR);
+          crowd?.hide(iRider0 + i);
+        }
       }
       if (blobs) blobs.instanceMatrix.needsUpdate = true;
       if (pools) {
@@ -751,6 +906,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         if (i >= m) {
           hide(P, inst);
           hide(P, instA);
+          crowd?.hide(inst);
           continue;
         }
         const id = PB.id[i];
@@ -785,6 +941,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         if (d2 > pMax2) {
           hide(P, inst);
           hide(P, instA);
+          crowd?.hide(inst);
           continue;
         }
         const state = PB.state[i];
@@ -818,22 +975,35 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         ps.phase[s] -= Math.floor(ps.phase[s]);
         ps.dist[s] = (ps.dist[s] + v * dt) % 1000;
         const y = ground.heightAt(x, z) + surf.lift(x, z);
-        pose(M, x, y, z, yaw, 0, 0);
-        P.mesh.setMatrixAt(inst, M);
-        const extra = mode === MODE.wheelchair ? 0.5 : 0;
-        writeFigure(inst, look, mode === MODE.wheelchair ? ps.dist[s] : ps.phase[s], v, mode, gest, opts, extra, hash01(id, 1), accent);
         const lod = d2 < p0Dist2 ? 0 : d2 < p1Dist2 ? 1 : 2;
-        show(P, inst, G_HUMAN + lod);
+        let hS = look.hS;
+        if (crowd) {
+          hide(P, inst);
+          pin.key = id; pin.slot = id & 2047; pin.seed = PB.seed[i]; pin.pool = poolOf(kind);
+          pin.act = kind === PedKind.Wheelchair ? ACT.wheel : mode === MODE.run ? ACT.run : ACT.walk;
+          pin.hold = kind === PedKind.Pram ? HOLD.pram : kind === PedKind.Suitcase ? HOLD.suitcase : kind === PedKind.DogWalker ? HOLD.leash
+            : (gest & GEST.umbrella) !== 0 ? HOLD.umbrella : (gest & GEST.phone) !== 0 ? HOLD.phone : HOLD.none;
+          pin.v = v; pin.phase = ps.dist[s]; pin.d2 = d2; pin.umbrella = ps.umb[s]; pin.char = -1;
+          pin.backpack = kind !== PedKind.Jogger && ((opts & (1 << OPT.backpack)) !== 0 || ((flags & PedFlag.Bag) !== 0 && hash01(id, 15) < 0.5));
+          crowd.person(inst, pin, x, y + (kind === PedKind.Wheelchair ? 0.51 : 0), z, yaw);
+          hS = crowd.scaleOf(pin.slot);
+        } else {
+          pose(M, x, y, z, yaw, 0, 0);
+          P.mesh.setMatrixAt(inst, M);
+          const extra = mode === MODE.wheelchair ? 0.5 : 0;
+          writeFigure(inst, look, mode === MODE.wheelchair ? ps.dist[s] : ps.phase[s], v, mode, gest, opts, extra, hash01(id, 1), accent);
+          show(P, inst, G_HUMAN + lod);
+        }
         counters.figures++;
         counters.lod[lod]++;
-        // accessory
-        const hS = look.hS;
+        // accessory (positions follow the hands of the baked holds when the crowd is drawn)
+        const real = crowd !== null;
         const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
         let ax = 0, az = 0, geo = -1;
         if (kind === PedKind.DogWalker) {
           const ds = ps.dogS[s];
           // dog ahead-left, leash end (0.42, 0.86, 0.62) of the dog model at the walker's left hand
-          const lx = -0.24 * hS - 0.42 * ds, lz = -0.36 * hS - 0.62 * ds;
+          const lx = real ? -0.27 * hS - 0.42 * ds : -0.24 * hS - 0.42 * ds, lz = real ? -0.26 * hS - 0.62 * ds : -0.36 * hS - 0.62 * ds;
           ax = x + rx * lx - fx * lz;
           az = z + rz * lx - fz * lz;
           ps.dogPhase[s] = (ps.dogPhase[s] + (v * dt) / (0.95 * ds)) % 1;
@@ -843,7 +1013,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           writeAccessory(pData.data, instA, MODE.dog, ps.dogPhase[s], v, hash01(id, 22), ds, fur[0], fur[1], 0, 0xb02a22);
           geo = G_DOG + (d2 < p1Dist2 ? 0 : 1);
         } else if (kind === PedKind.Pram) {
-          const d = 0.4 * hS + 0.38;
+          const d = (real ? 0.42 : 0.4) * hS + 0.38;
           ax = x + fx * d;
           az = z + fz * d;
           geo = G_PRAM;
@@ -852,7 +1022,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           az = z;
           geo = G_CHAIR;
         } else if (kind === PedKind.Suitcase) {
-          const back = 0.19 * hS + 0.47, side = 0.26 * hS;
+          const back = (real ? 0.2 : 0.19) * hS + 0.47, side = (real ? 0.3 : 0.26) * hS;
           ax = x - fx * back + rx * side;
           az = z - fz * back + rz * side;
           geo = G_CASE;
@@ -884,12 +1054,14 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         const inst = pPax0 + k;
         if (k >= nPax) {
           hide(P, inst);
+          crowd?.hide(iPax0 + k);
           continue;
         }
         const sp = spots[k];
         const mp = st.modules[sp.m];
         if (!mp) {
           hide(P, inst);
+          crowd?.hide(iPax0 + k);
           continue;
         }
         // module rotation R = Ry(yaw)·Rx(pitch)·Rz(roll); spot at R·local + pos, facing R·Ry(spotYaw)
@@ -904,14 +1076,27 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         e[0] = cs * c0x - ss * c2x; e[1] = cs * c0y - ss * c2y; e[2] = cs * c0z - ss * c2z;
         e[8] = ss * c0x + cs * c2x; e[9] = ss * c0y + cs * c2y; e[10] = ss * c0z + cs * c2z;
         e[12] = wx; e[13] = wy; e[14] = wz;
+        if (crowd) {
+          hide(P, inst);
+          pin.key = 0x20000000 + k; pin.slot = 3072 + k; pin.seed = 9000 + k * 13; pin.pool = POOL.passenger;
+          pin.act = sp.seated ? ACT.sit : sp.pole ? ACT.rail : ACT.stand; pin.hold = !sp.seated && hash01(k, 78) < 0.2 ? HOLD.phone : HOLD.none;
+          pin.v = 0; pin.phase = 0; pin.d2 = (wx - camPos.x) ** 2 + (wz - camPos.z) ** 2; pin.backpack = hash01(k, 79) < 0.15; pin.umbrella = 0; pin.char = -1;
+          crowd.person(iPax0 + k, pin, wx, wy + (sp.seated ? 0.47 : 0), wz, mp.yaw + sp.yaw);
+          continue;
+        }
         P.mesh.setMatrixAt(inst, M);
         const look = paxLooks[k];
         const gest = (look.gest & (GEST.elder | GEST.shortSleeves)) | (sp.pole ? GEST.pole : 0);
         writeFigure(inst, look, 0, 0, sp.seated ? MODE.sit : MODE.idle, gest, look.opts & ~(1 << OPT.umbrella), 0.47, hash01(k, 77), look.accent);
         show(P, inst, G_HUMAN + lod);
       }
-    } else for (let k = 0; k < paxCap; k++) hide(P, pPax0 + k);
+    } else
+      for (let k = 0; k < paxCap; k++) {
+        hide(P, pPax0 + k);
+        crowd?.hide(iPax0 + k);
+      }
     counters.passengers = nPax;
+    crowd?.end();
 
     vData.texture.needsUpdate = true;
     pData.texture.needsUpdate = true;
@@ -926,6 +1111,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     group,
     update,
     dispose() {
+      disposed = true;
       trams.dispose();
       V?.mesh.dispose();
       P.mesh.dispose();
