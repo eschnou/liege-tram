@@ -152,7 +152,7 @@ export function carPaint(colour: number, out: { rgb: number; metal: number }): v
     }
   }
   out.rgb = PAINT[0][0];
-  out.metal = PAINT[0][1];
+  out.metal = PAINT[0][2];
 }
 
 /** sRGB hex → linear float triple written into `o` at index `i`. */

@@ -199,3 +199,97 @@ g.people = {
   document.body.appendChild(img);
   return { rows: rows.length };
 };
+
+/**
+ * Vehicle close-ups: `vehicles.pose({ type, s, lat, az, dist, h })` puts one vehicle (VT index, vehicleGeo.ts) on the
+ * street beside the track at arc length `s` (lateral `lat`, + = left of the direction of travel), facing along the track,
+ * and the camera `dist` m from its centre at azimuth `az`° (0 = in front, 90 = its right side, 180 = behind), eye `h` m.
+ * Options: lod (0 near, 1 mid, 2 far), flags (VehicleFlag bits), paint (sRGB hex), seed, empty (no driver), time, weather.
+ * `vehicles.sheet([pose options…])` renders up to 4 poses into a 2×2 contact sheet shown over the page.
+ */
+interface PoseOpts { queue?: { s: number; lat: number; types: number[]; gap?: number; flags?: number; yawFlip?: boolean; empty?: boolean }; tp?: number; wait?: number; look?: number[]; view?: string; type?: number; s?: number; lat?: number; az?: number; dist?: number; h?: number; lookH?: number; fov?: number; lod?: number; flags?: number; paint?: number; metal?: number; seed?: number; empty?: boolean; time?: number; weather?: string; row?: boolean; label?: string }
+const vehicles = {
+  async pose(o: PoseOpts = {}) {
+    await g.world.whenReady();
+    await g.lifeRender.peopleReady();
+    const w = g.world as unknown as { setTime(h: number): number; setWeather(k: string): string };
+    if (o.time !== undefined) w.setTime(o.time);
+    if (o.weather !== undefined) w.setWeather(o.weather);
+    if (o.tp !== undefined) {
+      (g.world as unknown as { teleport(s: number, v: number, hold: boolean): void }).teleport(o.tp, 0, true);
+      await new Promise((r) => setTimeout(r, o.wait ?? 6000));
+    }
+    if (o.queue) {
+      // vehicles one behind another along the track (lane at lateral q.lat), then the requested view
+      const q = o.queue;
+      const t0 = [...g.world.tracks.values()][0];
+      const half: Record<number, number> = { 0: 2.03, 1: 2.13, 2: 2.38, 3: 2.38, 4: 2.25, 5: 2.23, 6: 2.65, 7: 2.38, 8: 3.8, 9: 6, 14: 2.8, 15: 2.23 };
+      let sAt = q.s;
+      const list = q.types.map((type, k) => {
+        const h = half[type] ?? 2.2;
+        sAt += h;
+        const p = t0.offsetPoint(sAt, q.lat, 0);
+        const yaw = t0.yawAt(sAt) + (q.yawFlip ? Math.PI : 0);
+        sAt += h + (q.gap ?? 1.6);
+        return { type, x: p[0], z: p[2], yaw, seed: 3100 + k * 977, flags: q.flags ?? 0, empty: q.empty };
+      });
+      g.lifeRender.lineup({ x: 0, z: 0, what: 'vehicles', list });
+      g.lifeRender.lineupTime(0);
+    } else if (o.look || o.view) g.lifeRender.lineup(null);
+    if (o.look) {
+      // free camera along the track: [s, lateral, height, look-at s, lateral, height]
+      const t0 = [...g.world.tracks.values()][0];
+      const [s0, l0, h0, s1, l1, h1] = o.look;
+      const e = t0.offsetPoint(s0, l0, 0), t = t0.offsetPoint(s1, l1, 0);
+      g.world.cam([e[0], g.world.ground.heightAt(e[0], e[2]) + h0, e[2]], [t[0], g.world.ground.heightAt(t[0], t[2]) + h1, t[2]], o.fov ?? 55);
+      return 'look';
+    }
+    if (o.view) {
+      // harness view (real traffic unless a queue is posed)
+      (g.world as unknown as { view(v: string): void }).view(o.view);
+      return o.view;
+    }
+    const tr = [...g.world.tracks.values()][0];
+    const s = o.s ?? 1700;
+    const c = tr.offsetPoint(s, o.lat ?? -8, 0);
+    const yaw = tr.yawAt(s);
+    g.lifeRender.lineup({ x: c[0], z: c[2], yaw, what: 'vehicles', only: o.row ? -1 : o.type ?? 1, lod: o.lod ?? 0, flags: o.flags ?? 0, paint: o.paint, metal: o.metal, seed: o.seed, empty: o.empty, speed: 0 });
+    g.lifeRender.lineupTime(0);
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const a = ((o.az ?? 40) * Math.PI) / 180, d = o.dist ?? 5.5;
+    const y = g.world.ground.heightAt(c[0], c[2]);
+    // the line-up places the vehicle's nose at c: aim at its centre (about 2.2 m behind for a car)
+    const half = o.row ? 0 : ({ 6: 2.65, 8: 3.8, 9: 6, 10: 5.55, 14: 2.8, 15: 2.22, 2: 2.37, 3: 2.37, 7: 2.37, 4: 2.25, 5: 2.22 } as Record<number, number>)[o.type ?? 1] ?? 2.1;
+    // the line-up puts the vehicle's tail at c, its centre half a length ahead
+    const cx = c[0] + fx * half, cz = c[2] + fz * half;
+    const eye: Vec3 = [cx + d * (fx * Math.cos(a) + rx * Math.sin(a)), y + (o.h ?? 1.5), cz + d * (fz * Math.cos(a) + rz * Math.sin(a))];
+    g.world.cam(eye, [cx, y + (o.lookH ?? 0.75), cz], o.fov ?? 50);
+    return { x: +c[0].toFixed(1), z: +c[2].toFixed(1), yaw: +yaw.toFixed(3) };
+  },
+  async sheet(list: PoseOpts[]) {
+    const w = g.world as unknown as { renderer: { domElement: HTMLCanvasElement } };
+    const cv = w.renderer.domElement;
+    const raf = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    const out = document.createElement('canvas');
+    out.width = cv.width;
+    out.height = cv.height;
+    const cx = out.getContext('2d')!;
+    for (let i = 0; i < Math.min(4, list.length); i++) {
+      await vehicles.pose(list[i]);
+      for (let k = 0; k < 4; k++) await raf();
+      await new Promise<void>((r) => requestAnimationFrame(() => {
+        cx.drawImage(cv, 0, 0, cv.width, cv.height, (i % 2) * cv.width / 2, Math.floor(i / 2) * cv.height / 2, cv.width / 2, cv.height / 2);
+        cx.fillStyle = '#fff';
+        cx.font = '18px sans-serif';
+        cx.fillText(list[i].label ?? `${i}`, (i % 2) * cv.width / 2 + 8, Math.floor(i / 2) * cv.height / 2 + 22);
+        r();
+      }));
+    }
+    const img = document.createElement('img');
+    img.src = out.toDataURL();
+    img.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:99;background:#000';
+    document.body.appendChild(img);
+    return 'ok';
+  },
+};
+(g as unknown as { vehicles: typeof vehicles }).vehicles = vehicles;

@@ -2,8 +2,9 @@
  * World part 'life': the bodies of src/core/life (road vehicles, parked cars, pedestrians, cyclists), the other
  * trams of the simulation, and passengers inside the player's tram.
  *
- * Draw calls: one BatchedMesh for every vehicle (all body types and both LODs, per-instance paint / lights / wheels
- * in a float data texture), the crowd (people/: baked Microsoft Rocketbox characters, GPU-skinned from a bone texture,
+ * Draw calls: one BatchedMesh for every vehicle (all body types × 3 LODs, per-instance paint / lights / wheels in a
+ * float data texture), one transparent BatchedMesh for the windows of near cars (their cabin and a seated crowd driver show
+ * through; vehicleBody.ts / vehicleMat.ts), the crowd (people/: baked Microsoft Rocketbox characters, GPU-skinned from a bone texture,
  * all characters × 3 LODs + hand-held props in one BatchedMesh, plus one instanced mesh of contact shadows), one
  * BatchedMesh for the accessories (dog, pram, wheelchair, suitcase — and the procedural stand-in figures used until the
  * people assets have loaded, or if they are missing), one instanced mesh of additive light pools, plus the cheap tram
@@ -28,8 +29,9 @@ import { InstanceData } from './shaderUtil.ts';
 import { FIG_TEXELS, writeAccessory, writeFigurePose, type FigureIn } from './pose.ts';
 import { SurfaceLift } from './surface.ts';
 import { OtherTrams, passengerSpots } from './trams.ts';
-import { ARTIC, buildVehicleGeometries, SCOOTER, VT, VT_COUNT, wheelInfo } from './vehicleGeo.ts';
-import { createVehicleMaterial, createVehicleDepthMaterial } from './vehicleMat.ts';
+import { ARTIC, buildVehicleGeometries, SCOOTER, VLODS, VT, VT_COUNT, wheelInfo } from './vehicleGeo.ts';
+import { BODY_SPECS, bodyParamTexture, frontZ } from './vehicleBody.ts';
+import { createVehicleMaterial, createVehicleDepthMaterial, createVehicleGlassMaterial } from './vehicleMat.ts';
 import { loadPeople } from './people/assets.ts';
 import { ACT, Crowd, HOLD, POOL, type PersonIn } from './people/crowd.ts';
 import { createCrowdMaterials, CROWD_TEXELS } from './people/material.ts';
@@ -110,7 +112,7 @@ function vehicleType(kind: number, colour: number): number {
       return u < 0.17 ? VT.city : u < 0.5 ? VT.hatch : u < 0.65 ? VT.saloon : u < 0.8 ? VT.estate : u < 0.9 ? VT.mpv : VT.suv;
     }
     case VehicleKind.Suv: return VT.suv;
-    case VehicleKind.Van: return VT.van;
+    case VehicleKind.Van: return hash01(colour, 7) < 0.4 ? VT.cityVan : VT.van;
     case VehicleKind.Taxi: return VT.taxi;
     case VehicleKind.Bus: return VT.bus;
     case VehicleKind.ArticulatedBus: return VT.articF;
@@ -133,6 +135,7 @@ function vehicleColours(type: number, colour: number, out: { paint: number; meta
   out.metal = paintTmp.metal;
   switch (type) {
     case VT.van:
+    case VT.cityVan:
       if (u < 0.55) { out.paint = 0xeceeec; out.metal = 0.05; } else if (u < 0.68) { out.paint = 0xa9adb2; out.metal = 0.8; }
       break;
     case VT.taxi:
@@ -207,11 +210,13 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   const atlas = createVehicleAtlas();
   disposables.push(atlas, vData.texture);
   const vGeo = buildVehicleGeometries();
-  const vMat = createVehicleMaterial({ data: vData, atlas, env });
+  const bodyTex = bodyParamTexture(VT_COUNT);
+  const matOpts = { data: vData, atlas, env, bodyTex, quest };
+  const vMat = createVehicleMaterial(matOpts);
   const vDepth = createVehicleDepthMaterial(vData);
-  // geometry index = type * 2 + lod
+  // geometry index = type * VLODS + lod
   const vGeoList: BufferGeometry[] = [];
-  for (let t = 0; t < VT_COUNT; t++) vGeoList.push(vGeo.geo[t][0], vGeo.geo[t][1]);
+  for (let t = 0; t < VT_COUNT; t++) for (let l = 0; l < VLODS; l++) vGeoList.push(vGeo.geo[t][l]);
   const V = life ? makeBatched('vehicles', vGeoList, vInstances, vMat) : null;
   if (V) {
     V.mesh.castShadow = shadows;
@@ -219,8 +224,34 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     V.mesh.customDepthMaterial = vDepth;
     group.add(V.mesh);
   }
-  disposables.push(vMat, vDepth);
-  for (const g of vGeoList) disposables.push(g);
+  disposables.push(vMat, vDepth, bodyTex);
+  for (const g of new Set(vGeoList)) disposables.push(g);
+  // windows of near cars (transparent, instance k mirrors body instance k); none on quest (opaque faked windows)
+  const glassIdx = new Int8Array(VT_COUNT).fill(-1);
+  const gGeoList: BufferGeometry[] = [];
+  vGeo.glass.forEach((g, t) => {
+    if (g) {
+      glassIdx[t] = gGeoList.length;
+      gGeoList.push(g);
+    }
+  });
+  const gMat = createVehicleGlassMaterial(matOpts);
+  const G = life && !quest ? makeBatched('vehicle-glass', gGeoList, vInstances, gMat) : null;
+  if (G) {
+    G.mesh.sortObjects = true;
+    G.mesh.renderOrder = 1;
+    group.add(G.mesh);
+  }
+  disposables.push(gMat);
+  for (const g of gGeoList) disposables.push(g);
+  /** body instance `inst` drawn at level `lod` with pose M: sync its window instance */
+  function glassAt(inst: number, type: number, lod: number, m: Matrix4): void {
+    if (!G) return;
+    if (lod === 0 && glassIdx[type] >= 0) {
+      G.mesh.setMatrixAt(inst, m);
+      show(G, inst, glassIdx[type]);
+    } else hide(G, inst);
+  }
 
   // ── figures
   const pData = new InstanceData(Math.max(1, pInstances), FIG_TEXELS);
@@ -395,7 +426,9 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   }
 
   // ── parked vehicles (re-selected around the focus every few seconds)
-  let parkX = Infinity, parkZ = Infinity, parkTimer = 0;
+  let parkFX = Infinity, parkFZ = Infinity, parkTimer = 0;
+  const parkType = new Uint8Array(Math.max(1, parkCap));
+  const parkX = new Float32Array(Math.max(1, parkCap)), parkZ = new Float32Array(Math.max(1, parkCap));
   function refreshParked(fx: number, fz: number): void {
     if (!life || !V) return;
     const pk = life.parked;
@@ -434,12 +467,19 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
       vData.set(inst, 1, hash01(i, 3) * TAU, 0, 0, 0);
       vData.set(inst, 2, Math.floor(hash01(i, 5) * PLATE_COUNT), colTmp.variant, 0, colTmp.metal);
       srgbToLinear(colTmp.c2, lin, 0);
-      vData.set(inst, 3, lin[0], lin[1], lin[2], hash01(i, 7) < 0.04 ? 2 : 0);
-      show(V, inst, type * 2 + 1);
+      // parked: nobody inside (occupancy bit 4 = no driver)
+      vData.set(inst, 3, lin[0], lin[1], lin[2], 2 * 4);
+      parkType[k] = type;
+      parkX[k] = x;
+      parkZ[k] = z;
+      const lod = vLod((x - camPos.x) ** 2 + (z - camPos.z) ** 2);
+      show(V, inst, type * VLODS + lod);
+      glassAt(inst, type, lod, M);
       k++;
     }
     for (; k < parkCap; k++) {
       hide(V, vCap * 2 + k);
+      if (G) hide(G, vCap * 2 + k);
       blob(vCap * 2 + k, M, 0, 0);
     }
     parkedShown = Math.min(parkCap, n);
@@ -450,7 +490,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   const frustum = new Frustum();
   const sph = new Sphere();
   const projView = new Matrix4();
-  const counters = { vehicles: 0, vehNear: 0, trailers: 0, parked: 0, figures: 0, lod: [0, 0, 0], accessories: 0, riders: 0, passengers: 0 };
+  const counters = { vehicles: 0, vehNear: 0, trailers: 0, parked: 0, figures: 0, lod: [0, 0, 0], accessories: 0, riders: 0, drivers: 0, passengers: 0 };
   let updateMs = 0;
   let lastCamera: import('three').PerspectiveCamera | null = null;
   function inViewTris(b: Batched, camera: import('three').PerspectiveCamera): { instances: number; triangles: number } {
@@ -494,11 +534,12 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     stats() {
       const cam = lastCamera;
       const v = V && cam ? inViewTris(V, cam) : { instances: 0, triangles: 0 };
+      const vg = G && cam ? inViewTris(G, cam) : { instances: 0, triangles: 0 };
       const p = cam ? inViewTris(P, cam) : { instances: 0, triangles: 0 };
       const cr = crowd && cam ? crowdInView(crowd, cam) : null;
       return {
         counters: { ...counters, lod: [...counters.lod], crowd: crowd ? { ...crowd.counters, lod: [...crowd.counters.lod] } : 'loading' },
-        inView: { vehicles: v, figures: p, crowd: cr, aiTramsVisible: trams.visibleCount() },
+        inView: { vehicles: v, vehicleGlass: vg, figures: p, crowd: cr, aiTramsVisible: trams.visibleCount() },
         updateMs: +updateMs.toFixed(3),
         buildMs: Math.round(tBuild1 - tBuild0),
         surfaceMs: Math.round(tSurf - tBuild0),
@@ -513,8 +554,8 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
      * Static line-up for close-up checks (replaces the simulated agents until `lineup(null)`):
      * lineup({ x, z, yaw, what: 'figures' | 'vehicles', flags, speed }) — figures walk on the spot at `speed`.
      */
-    lineup(o: { x: number; z: number; yaw?: number; what?: 'figures' | 'vehicles' | 'cast'; flags?: number; speed?: number; spacing?: number; clip?: string; only?: number; turn?: number; lod?: number } | null) {
-      lineup = o ? { x: o.x, z: o.z, yaw: o.yaw ?? 0, what: o.what ?? 'figures', flags: o.flags ?? 0, speed: o.speed ?? 1.3, t: 0, spacing: o.spacing ?? 0.95, clip: o.clip ?? 'idle', only: o.only ?? -1, turn: o.turn ?? 0, lod: o.lod ?? -1 } : null;
+    lineup(o: { x: number; z: number; yaw?: number; what?: 'figures' | 'vehicles' | 'cast'; flags?: number; speed?: number; spacing?: number; clip?: string; only?: number; turn?: number; lod?: number; seed?: number; paint?: number; metal?: number; empty?: boolean; list?: PosedVehicle[] } | null) {
+      lineup = o ? { x: o.x, z: o.z, yaw: o.yaw ?? 0, what: o.what ?? 'figures', flags: o.flags ?? 0, speed: o.speed ?? 1.3, t: 0, spacing: o.spacing ?? 0.95, clip: o.clip ?? 'idle', only: o.only ?? -1, turn: o.turn ?? 0, lod: o.lod ?? -1, seed: o.seed ?? -1, paint: o.paint ?? -1, metal: o.metal ?? 0.5, empty: o.empty ?? false, list: o.list ?? null } : null;
       return lineup ? 'on' : 'off';
     },
     /** freeze the line-up clock at t seconds (null: run again) */
@@ -527,13 +568,17 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
 
   // ───────────────────────── per frame ─────────────────────────
   const camPos = { x: 0, y: 0, z: 0 };
-  const vNear2 = (quest ? 24 : 55) ** 2;
+  // vehicles: near level (cabin, cut windows, drivers) / mid / far
+  const vNear2 = quest ? -1 : 26 ** 2;
+  const vMid2 = (quest ? 40 : 70) ** 2;
+  const vLod = (d2: number) => (d2 < vNear2 ? 0 : d2 < vMid2 ? 1 : 2);
   const vMax2 = 520 ** 2;
   const p0Dist2 = quest ? -1 : 17 ** 2;
   const p1Dist2 = (quest ? 22 : 60) ** 2;
   const pMax2 = (quest ? 160 : 300) ** 2;
 
-  let lineup: { x: number; z: number; yaw: number; what: 'figures' | 'vehicles' | 'cast'; flags: number; speed: number; t: number; spacing: number; clip: string; only: number; turn: number; lod: number } | null = null;
+  type PosedVehicle = { type: number; x: number; z: number; yaw: number; seed?: number; flags?: number; empty?: boolean };
+  let lineup: { x: number; z: number; yaw: number; what: 'figures' | 'vehicles' | 'cast'; flags: number; speed: number; t: number; spacing: number; clip: string; only: number; turn: number; lod: number; seed: number; paint: number; metal: number; empty: boolean; list: PosedVehicle[] | null } | null = null;
   const lineLook = newLook();
   let lineupFrozen: number | null = null;
   function renderLineup(dt: number): void {
@@ -542,6 +587,11 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     else L.t += dt;
     for (let i = 0; i < P.cur.length; i++) hide(P, i);
     if (V) for (let i = 0; i < V.cur.length; i++) hide(V, i);
+    if (G) for (let i = 0; i < G.cur.length; i++) hide(G, i);
+    if (blobs) {
+      for (let i = 0; i < vInstances; i++) blob(i, M, 0, 0);
+      blobs.instanceMatrix.needsUpdate = true;
+    }
     const rx = Math.cos(L.yaw), rz = -Math.sin(L.yaw);
     const at = (k: number, sp: number) => [L.x + rx * k * sp, L.z + rz * k * sp] as const;
     if (crowd) {
@@ -600,21 +650,52 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           pose(M, x, ground.heightAt(x, z), z, L.yaw, 0, 0);
           V.mesh.setMatrixAt(k, M);
           writeVehicleData(k, s, L.flags);
-          show(V, k, type * 2);
+          show(V, k, type * VLODS);
+        }
+      });
+    } else if (V && L.list) {
+      // posed vehicles (dev: queues, parked rows): { type, x, z, yaw, seed?, flags?, empty? }
+      L.list.forEach((e, k) => {
+        const t = e.type;
+        const sl = SLOTS - 1 - k;
+        initVehicleSlot(sl, 556000 + k * 7, VehicleKind.Car, e.seed ?? 900 + k * 131);
+        vs.type[sl] = t;
+        if (e.empty) vs.occ[sl] = 4;
+        const y = ground.heightAt(e.x, e.z);
+        pose(M, e.x, y, e.z, e.yaw, 0, 0);
+        V.mesh.setMatrixAt(k, M);
+        writeVehicleData(k, sl, e.flags ?? L.flags);
+        show(V, k, t * VLODS + vLod((e.x - camPos.x) ** 2 + (e.z - camPos.z) ** 2));
+        glassAt(k, t, V.cur[k] % VLODS, M);
+        blob(k, M, (BODY_SPECS[t]?.W ?? 2.5) + 0.45, vGeo.length[t] + 0.6);
+        const sp = BODY_SPECS[t];
+        if (crowd && sp && !e.empty && V.cur[k] % VLODS === 0) {
+          const lx = -0.37, lz = sp.zFS + frontZ(sp) + 0.05, cyw = Math.cos(e.yaw), syw = Math.sin(e.yaw);
+          pin.key = 0x31000000 + k; pin.slot = 2048 + 900 + k; pin.seed = 4000 + k * 77; pin.pool = POOL.adult;
+          pin.act = ACT.sit; pin.hold = HOLD.none; pin.v = 0; pin.phase = 0; pin.d2 = (e.x - camPos.x) ** 2 + (e.z - camPos.z) ** 2;
+          pin.backpack = false; pin.umbrella = 0; pin.char = -1;
+          crowd.person(iRider0 + k, pin, e.x + lx * cyw + lz * syw, y + sp.seatY, e.z - lx * syw + lz * cyw, e.yaw);
         }
       });
     } else if (V) {
       let off = 0;
+      const vlod = L.lod >= 0 ? L.lod : 0;
       for (let t = 0; t < VT_COUNT; t++) {
         if (t === VT.articR) continue;
+        if (L.only >= 0 && t !== L.only) continue;
         const w = t === VT.bicycle || t === VT.scooter ? 1.2 : t >= VT.truck && t <= VT.articF ? 3.4 : 2.6;
         off += w / 2;
-        const [x, z] = at(off, 1);
+        const [x, z] = L.only >= 0 ? at(0, 0) : at(off, 1);
         off += w / 2 + 0.6;
         const s = SLOTS - 1 - t;
-        const kind = t === VT.bus ? VehicleKind.Bus : t === VT.articF ? VehicleKind.ArticulatedBus : t === VT.truck ? VehicleKind.Truck : t === VT.van ? VehicleKind.Van : t === VT.taxi ? VehicleKind.Taxi : t === VT.ambulance ? VehicleKind.Emergency : t === VT.suv ? VehicleKind.Suv : t === VT.bicycle ? VehicleKind.Bicycle : t === VT.scooter ? VehicleKind.Scooter : VehicleKind.Car;
-        initVehicleSlot(s, 555000 + t * 3, kind, 4242 + t * 977);
+        const kind = t === VT.bus ? VehicleKind.Bus : t === VT.articF ? VehicleKind.ArticulatedBus : t === VT.truck ? VehicleKind.Truck : t === VT.van || t === VT.cityVan ? VehicleKind.Van : t === VT.taxi ? VehicleKind.Taxi : t === VT.ambulance ? VehicleKind.Emergency : t === VT.suv ? VehicleKind.Suv : t === VT.bicycle ? VehicleKind.Bicycle : t === VT.scooter ? VehicleKind.Scooter : VehicleKind.Car;
+        initVehicleSlot(s, 555000 + t * 3, kind, L.seed >= 0 ? L.seed : 4242 + t * 977);
         vs.type[s] = t;
+        if (L.paint >= 0) {
+          srgbToLinear(L.paint, vs.paint, s * 3);
+          vs.metal[s] = L.metal;
+        }
+        if (L.empty) vs.occ[s] = 4;
         vs.roll[s] = -(L.t * L.speed) / wheelInfo(t).R;
         const len = vGeo.length[t];
         const fx = -Math.sin(L.yaw), fz = -Math.cos(L.yaw);
@@ -622,13 +703,23 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         pose(M, cx, ground.heightAt(cx, cz), cz, L.yaw, 0, 0);
         V.mesh.setMatrixAt(t, M);
         writeVehicleData(t, s, L.flags);
-        show(V, t, t * 2);
+        show(V, t, t * VLODS + vlod);
+        glassAt(t, t, vlod, M);
+        if (t !== VT.bicycle && t !== VT.scooter) blob(t, M, (BODY_SPECS[t]?.W ?? 2.5) + 0.45, len + 0.6);
+        if (crowd && vlod === 0 && BODY_SPECS[t] && !L.empty) {
+          const sp = BODY_SPECS[t];
+          const lx = -0.37, lz = sp.zFS + frontZ(sp) + 0.05;
+          const cyw = Math.cos(L.yaw), syw = Math.sin(L.yaw);
+          pin.key = 0x30000000 + t; pin.slot = 2048 + t; pin.seed = 777 + t * 31; pin.pool = POOL.adult;
+          pin.act = ACT.sit; pin.hold = HOLD.none; pin.v = 0; pin.phase = 0; pin.d2 = 0; pin.backpack = false; pin.umbrella = 0; pin.char = -1;
+          crowd.person(iRider0 + t, pin, cx + lx * cyw + lz * syw, ground.heightAt(cx, cz) + sp.seatY, cz - lx * syw + lz * cyw, L.yaw);
+        }
         if (t === VT.articF) {
           const tcx = cx - fx * (ARTIC.front / 2 + ARTIC.rear / 2 - 0.15), tcz = cz - fz * (ARTIC.front / 2 + ARTIC.rear / 2 - 0.15);
           pose(M, tcx, ground.heightAt(tcx, tcz), tcz, L.yaw, 0, 0);
           V.mesh.setMatrixAt(VT_COUNT, M);
           writeVehicleData(VT_COUNT, s, L.flags);
-          show(V, VT_COUNT, VT.articR * 2);
+          show(V, VT_COUNT, VT.articR * VLODS + vlod);
         }
         if (t === VT.bicycle || t === VT.scooter) {
           pose(M, cx, ground.heightAt(cx, cz), cz, L.yaw, 0, 0);
@@ -714,7 +805,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         pose(M, x, ground.heightAt(x, z), z, L.yaw, 0, 0);
         V.mesh.setMatrixAt(k, M);
         writeVehicleData(k, sl, L.flags);
-        show(V, k, type * 2);
+        show(V, k, type * VLODS);
       }
     });
   }
@@ -722,6 +813,9 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   function update(frame: WorldFrame): void {
     if (lineup) {
       lastCamera = frame.camera;
+      camPos.x = frame.camera.position.x;
+      camPos.y = frame.camera.position.y;
+      camPos.z = frame.camera.position.z;
       timeNow = frame.time;
       renderLineup(Math.min(0.1, frame.dt));
       trams.update(frame.env, frame.dt, frame.camera, quest ? 350 : 700);
@@ -738,7 +832,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     const idt = dt > 1e-5 ? 1 / dt : 0;
     const es = frame.env;
     cold = coldness(es.dayOfYear, es.timeOfDay);
-    counters.vehicles = counters.vehNear = counters.trailers = counters.figures = counters.accessories = counters.riders = counters.passengers = 0;
+    counters.vehicles = counters.vehNear = counters.trailers = counters.figures = counters.accessories = counters.riders = counters.drivers = counters.passengers = 0;
     counters.lod[0] = counters.lod[1] = counters.lod[2] = 0;
     crowd?.begin(frame.time, dt);
 
@@ -752,6 +846,10 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         if (i >= n) {
           hide(V, inst);
           hide(V, instT);
+          if (G) {
+            hide(G, inst);
+            hide(G, instT);
+          }
           hide(P, instR);
           crowd?.hide(iRider0 + i);
           blob(inst, M, 0, 0);
@@ -799,6 +897,10 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         if (d2 > vMax2) {
           hide(V, inst);
           hide(V, instT);
+          if (G) {
+            hide(G, inst);
+            hide(G, instT);
+          }
           hide(P, instR);
           crowd?.hide(iRider0 + i);
           blob(inst, M, 0, 0);
@@ -806,7 +908,8 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           if (poolAttr) poolAttr.setXYZW(i, 0, 0, 0, 0);
           continue;
         }
-        const near = d2 < vNear2;
+        const lod = vLod(d2);
+        const near = lod === 0;
         const fxs = -Math.sin(yaw), fzs = -Math.cos(yaw);
         let cx = x, cz = z, L = VB.length[i];
         if (type === VT.articF) {
@@ -826,9 +929,10 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         }
         pose(M, cx, y, cz, yaw, slope, 0);
         V.mesh.setMatrixAt(inst, M);
+        glassAt(inst, type, lod, M);
         blob(inst, M, VB.width[i] + (two ? 0.15 : 0.45), L + (two ? 0.1 : 0.6));
         writeVehicleData(inst, s, flags);
-        show(V, inst, type * 2 + (near ? 0 : 1));
+        show(V, inst, type * VLODS + lod);
         counters.vehicles++;
         if (near) counters.vehNear++;
         // articulated trailer: kinematic hitch model
@@ -844,10 +948,11 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           V.mesh.setMatrixAt(instT, M);
           blob(instT, M, 3.0, ARTIC.rear + 0.5);
           writeVehicleData(instT, s, flags);
-          show(V, instT, VT.articR * 2 + (near ? 0 : 1));
+          show(V, instT, VT.articR * VLODS + lod);
           counters.trailers++;
         } else {
           hide(V, instT);
+          if (G) hide(G, instT);
           blob(instT, M, 0, 0);
         }
         // light pool
@@ -876,6 +981,17 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           writeFigure(instR, look, crank - Math.floor(crank), speed, bike ? MODE.cycle : MODE.scooter, look.gest & GEST.shortSleeves, look.opts & ~((1 << OPT.coat) | (1 << OPT.skirt) | (1 << OPT.handbag)), 0, hash01(id, 2), look.accent);
           show(P, instR, G_HUMAN + (d2 < p0Dist2 ? 0 : d2 < p1Dist2 ? 1 : 2));
           counters.riders++;
+        } else if (crowd && near && BODY_SPECS[type]) {
+          // driver (left-hand drive), seen through the cut windows of the near level
+          hide(P, instR);
+          const sp = BODY_SPECS[type];
+          const lx = -0.37, lz = sp.zFS + frontZ(sp) + 0.05;
+          const cy = Math.cos(yaw), sy = Math.sin(yaw);
+          pin.key = 0x30000000 + id; pin.slot = 2048 + (id & 1023); pin.seed = (id * 2246822519) >>> 0; pin.pool = POOL.adult;
+          pin.act = ACT.sit; pin.hold = HOLD.none; pin.v = 0; pin.phase = 0; pin.d2 = d2;
+          pin.backpack = false; pin.umbrella = 0; pin.char = -1;
+          crowd.person(iRider0 + i, pin, cx + lx * cy + lz * sy, y + sp.seatY, cz - lx * sy + lz * cy, yaw);
+          counters.drivers++;
         } else {
           hide(P, instR);
           crowd?.hide(iRider0 + i);
@@ -889,12 +1005,27 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
       }
       // ───── parked
       parkTimer -= frame.dt;
-      const fdx = frame.focusPos.x - parkX, fdz = frame.focusPos.z - parkZ;
+      const fdx = frame.focusPos.x - parkFX, fdz = frame.focusPos.z - parkFZ;
       if (parkTimer <= 0 || fdx * fdx + fdz * fdz > 40 * 40) {
         parkTimer = 3;
-        parkX = frame.focusPos.x;
-        parkZ = frame.focusPos.z;
-        refreshParked(parkX, parkZ);
+        parkFX = frame.focusPos.x;
+        parkFZ = frame.focusPos.z;
+        refreshParked(parkFX, parkFZ);
+      } else {
+        // level of detail of the parked cars follows the camera every frame (matrices stay)
+        for (let k = 0; k < parkedShown; k++) {
+          const inst = vCap * 2 + k;
+          const lod = vLod((parkX[k] - camPos.x) ** 2 + (parkZ[k] - camPos.z) ** 2);
+          const g = parkType[k] * VLODS + lod;
+          if (V.cur[inst] === g) continue;
+          show(V, inst, g);
+          if (G) {
+            if (lod === 0 && glassIdx[parkType[k]] >= 0) {
+              V.mesh.getMatrixAt(inst, M);
+              glassAt(inst, parkType[k], 0, M);
+            } else hide(G, inst);
+          }
+        }
       }
       counters.parked = parkedShown;
 
