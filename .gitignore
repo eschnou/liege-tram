@@ -6,8 +6,6 @@ shots
 *.log
 docs/reference/photos/*.jpg
 public/data/debug*.svg
-public/data/ground.bin
-public/data/ground.json
 .idea
 .env
 .env.*
@@ -16,3 +14,4 @@ tools/audio-gen/.cache
 marketing/teaser/work
 marketing/teaser/*.mp4
 __pycache__
+public/data/ground-tmp-*
