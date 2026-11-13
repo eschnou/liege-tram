@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const IDS = ['place-guillemins', 'claim-physics', 'place-tour', 'claim-battery', 'claim-opendata', 'claim-living', 'word-night', 'word-rain', 'word-snow', 'word-autumn', 'place-saint-lambert', 'end', 'poster'];
+const IDS = ['place-guillemins', 'claim-physics', 'place-tour', 'claim-battery', 'claim-opendata', 'claim-living', 'word-night', 'word-rain', 'word-snow', 'word-autumn', 'place-saint-lambert', 'land-guillemins', 'land-tour', 'land-opera', 'end', 'poster'];
 const want = process.argv.slice(2);
 const out = join(import.meta.dirname, 'work', 'cards');
 mkdirSync(out, { recursive: true });

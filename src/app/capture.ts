@@ -18,6 +18,7 @@
  * design can be placed on the exact frame (doors, departure gong, announcements).
  */
 import { MathUtils, Vector3, type PerspectiveCamera, type WebGLRenderer } from 'three';
+import type { AudioFrame } from '../audio/index.ts';
 import type { SimEvent, Vec3 } from '../core/contracts.ts';
 import type { Simulation } from '../core/sim/index.ts';
 import type { TrackPath } from '../core/track/index.ts';
@@ -66,6 +67,10 @@ export interface LookKey {
 export interface CaptureDeps {
   frame(): void;
   setFixedDt(dt: number | null): void;
+  /** HUD presentation override ('drive' shows the normal driving HUD while the autopilot drives). */
+  setHudMode(m: 'drive' | 'ride' | null): void;
+  /** Receives each stepped frame's audio inputs (the live audio graph is not run while capturing). */
+  setAudioTap(fn: ((f: AudioFrame, dt: number) => void) | null): void;
   startLoop(): void;
   stopLoop(): void;
   renderer: WebGLRenderer;
@@ -122,6 +127,8 @@ export function createCapture(d: CaptureDeps) {
   let camPath: CamPath | null = null;
   let lookKeys: LookKey[] | null = null;
   const log: { f: number; e: Record<string, unknown> }[] = [];
+  /** Recorded audio inputs while rolling (one per frame), for an offline render of the simulator's own sound. */
+  let audioRec: AudioFrame[] | null = null;
   const pa: Vec3 = [0, 0, 0];
   const pb: Vec3 = [0, 0, 0];
   const pos = new Vector3();
@@ -231,6 +238,9 @@ export function createCapture(d: CaptureDeps) {
     },
     end() {
       active = false;
+      audioRec = null;
+      d.setAudioTap(null);
+      d.setHudMode(null);
       rolling = false;
       camPath = null;
       lookKeys = null;
@@ -267,6 +277,27 @@ export function createCapture(d: CaptureDeps) {
         if (rolling) rollFrame++;
       }
       return grab ? d.renderer.domElement.toDataURL(grab.type ?? 'image/jpeg', grab.quality ?? 0.95) : null;
+    },
+    /** Present the HUD as in manual driving ('drive') while the autopilot drives; null = the real mode. */
+    hudMode(m: 'drive' | 'ride' | null) {
+      d.setHudMode(m);
+      return m;
+    },
+    /** Record the audio inputs of every rolled frame (see audioFrames()). */
+    recordAudio(on = true) {
+      audioRec = on ? [] : null;
+      d.setAudioTap(
+        on
+          ? (f) => {
+              if (rolling && audioRec) audioRec.push(structuredClone(f));
+            }
+          : null,
+      );
+      return on;
+    },
+    /** Recorded audio frames (index = rolled frame) — JSON-safe deep copies. */
+    audioFrames() {
+      return audioRec ?? [];
     },
     /** Simulation events logged while rolling: { f: frame index (0 = first rolled frame), e: event }. */
     events() {

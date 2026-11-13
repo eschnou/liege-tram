@@ -24,8 +24,11 @@ export interface Shot {
   look?: LookKey[];
   /** JS expression printed at rehearsal stills (default T.probe()). */
   probe?: string;
-  /** Capture the page (DOM HUD included) instead of the canvas. */
+  /** Capture the page (DOM HUD included) instead of the canvas; the HUD is presented in this mode (default 'drive'). */
   hud?: boolean;
+  hudMode?: 'drive' | 'ride';
+  /** Record the simulator's audio inputs per frame (work/frames/<id>/audio.json) for render-audio.ts. */
+  audio?: boolean;
   /** JS at a given rolled frame (run before that frame is stepped). */
   actions?: { f: number; js: string }[];
 }
@@ -69,6 +72,37 @@ export const HELPERS = `(() => {
       tr.tram.reset(5, true);
       tr.hidden = true;
     },
+    /**
+     * HUD shots: hide the coaching hint and camera notices, and run the page's long timers (toasts) and CSS animations
+     * on the frame clock (T.tickHud() after each stepped frame) so that they last as long on film as in the game.
+     */
+    hudPrep() {
+      const st = document.createElement('style');
+      st.textContent = '.app-hint, .app-notice { display: none !important; }';
+      document.head.append(st);
+      const real = window.setTimeout.bind(window), realClear = window.clearTimeout.bind(window);
+      const q = new Map();
+      let next = 1e7;
+      T.hudFrame = 0;
+      window.setTimeout = (fn, ms = 0, ...a) => {
+        if (!(ms >= 100)) return real(fn, ms, ...a);
+        const k = next++;
+        q.set(k, { due: T.hudFrame + Math.round((ms / 1000) * 30), fn, a });
+        return k;
+      };
+      window.clearTimeout = (k) => { if (q.has(k)) q.delete(k); else realClear(k); };
+      const t0 = new WeakMap();
+      T.tickHud = () => {
+        T.hudFrame++;
+        for (const [k, t] of [...q]) if (t.due <= T.hudFrame) { q.delete(k); t.fn(...t.a); }
+        for (const an of document.getAnimations()) {
+          if (!t0.has(an)) { t0.set(an, T.hudFrame); an.pause(); }
+          an.currentTime = ((T.hudFrame - t0.get(an)) * 1000) / 30;
+        }
+        return T.hudFrame;
+      };
+      return true;
+    },
     /** End the passenger exchange and waive the timetable at this stop (the autopilot then closes and leaves). */
     depart() { app.sim.line.forceDeparture(); },
   };
@@ -79,9 +113,40 @@ const tour: [number, number, number] = [229.6, 32, -171.6];
 
 export const SHOTS: Shot[] = [
   {
+    // GAMEPLAY 1: the cab exactly as the player sees it, with the game's HUD in its driving state: leaving Guillemins
+    id: 'g1-cab-depart',
+    dur: 7,
+    query: { time: 8.5, weather: 'clear', start: 0, cam: 'cab' },
+    warm: 720,
+    warmActions: [{ f: 530, js: 'T.depart()' }],
+    hud: true,
+    audio: true,
+  },
+  {
+    // GAMEPLAY 2: Boulevard d'Avroy at 47 km/h, an oncoming tram crosses (AI tram placed on main-in to meet here)
+    id: 'g2-cab-meet',
+    dur: 6,
+    query: { time: 12.5, weather: 'partlyCloudy', cam: 'cab' },
+    setup: 'window.app.teleport(1262, 11); T.ai(0, 1925, 12.5)',
+    warm: 90,
+    hud: true,
+    audio: true,
+  },
+  {
+    // GAMEPLAY 3: braking onto the Charlemagne stop marker ("À l'arrêt, sur le repère"), doors released
+    id: 'g3-cab-arrive',
+    dur: 9,
+    query: { time: 16.5, weather: 'clear', cam: 'cab' },
+    setup: 'window.app.teleport(1500, 8)',
+    warm: 180,
+    hud: true,
+    audio: true,
+  },
+  {
     // cold open: dawn on the grass track of Boulevard d'Avroy, lens between the rails, the tram's lights coming
     id: 's01-dawn-rails',
-    dur: 6.5,
+    audio: true,
+    dur: 5.5,
     query: { time: 5.05, weather: 'clear' },
     setup: 'window.app.teleport(1190, 11)',
     warm: 120,
@@ -114,7 +179,7 @@ export const SHOTS: Shot[] = [
     ] },
   },
   {
-    // driver's cab: master controller and displays, then up to the road as the tram pulls out of Guillemins
+    // (v1 only, not in v2) driver's cab: master controller and displays, then up to the road as the tram pulls out of Guillemins
     id: 's04-cab-depart',
     dur: 6,
     query: { time: 8.5, weather: 'clear', start: 0, cam: 'cab' },
@@ -128,20 +193,21 @@ export const SHOTS: Shot[] = [
     ],
   },
   {
-    // Tour Paradis (Tour des Finances): low angle, the tram crosses in front of the tower
+    // LANDMARK Tour Paradis (Tour des Finances) in evening light: crane up from the tram arriving at Petit Paradis
     id: 's05-tour-paradis',
     dur: 6,
     query: { time: 17.8, weather: 'clear' },
     setup: 'window.app.teleport(470, 8)',
     warm: 60,
     path: { frame: 'track', s: 560, targetFrame: 'world', ease: 'inOut', keys: [
-      { t: 0, pos: [2, 9, 3.5], target: tour, fov: 52 },
-      { t: 7, pos: [0, 9.5, 1.3], target: tour, fov: 50 },
+      { t: 0, pos: [0, 9.5, 1.1], target: [229.6, 22, -171.6], fov: 52 },
+      { t: 6, pos: [2, 9, 6.5], target: tour, fov: 52 },
     ] },
   },
   {
     // the wire begins: the pantograph rises (battery before, line voltage after)
     id: 's06-pantograph',
+    audio: true,
     dur: 6,
     query: { time: 9.6, weather: 'clear' },
     setup: 'window.app.teleport(817, 7)',
@@ -154,7 +220,7 @@ export const SHOTS: Shot[] = [
   {
     // drone over Boulevard d'Avroy: grass track, overhead wires, mature trees
     id: 's07-avroy-drone',
-    dur: 5.5,
+    dur: 5,
     query: { time: 11, weather: 'partlyCloudy' },
     setup: 'window.app.teleport(1262, 11)',
     warm: 90,
@@ -166,6 +232,7 @@ export const SHOTS: Shot[] = [
   {
     // low fly-by on the grass track (the oncoming-tram pass is not drawn in this build: see storyboard.md, bugs)
     id: 's08-flyby',
+    audio: true,
     dur: 6,
     query: { time: 12.5, weather: 'partlyCloudy' },
     setup: 'window.app.teleport(1300, 11)',
@@ -176,21 +243,23 @@ export const SHOTS: Shot[] = [
     ] },
   },
   {
-    // signalised junction: road traffic held while the tram crosses
+    // signalised junction, close: cars with drivers wait while the tram crosses (rebuilt vehicles)
     id: 's09-junction',
     dur: 7,
     query: { time: 14, weather: 'clear' },
     setup: 'window.app.teleport(1760, 10)',
     warm: 240,
+    audio: true,
     path: { frame: 'track', s: 1856, targetFrame: 'tram', ease: 'inOut', keys: [
-      { t: 0, pos: [20, -15, 3.2], target: [-8, 0, 1.6], fov: 52 },
-      { t: 7, pos: [16, -16, 3.0], target: [-12, 0, 1.6], fov: 52 },
+      { t: 0, pos: [12, -17, 1.75], target: [-8, 0, 1.6], fov: 46 },
+      { t: 7, pos: [11, -17.5, 1.7], target: [-14, 0, 1.6], fov: 46 },
     ] },
   },
   {
     // Charlemagne: doors open, passengers board, close on the platform
     id: 's10-charlemagne-boarding',
-    dur: 6,
+    audio: true,
+    dur: 5,
     query: { time: 16.5, weather: 'clear' },
     setup: 'window.app.teleport(1500, 8)',
     warm: 390,
@@ -200,22 +269,22 @@ export const SHOTS: Shot[] = [
     ] },
   },
   {
-    // dusk: time-lapse, the street lamps come on along the boulevard
+    // dusk at Pont d'Avroy, street level: time-lapse (x180), the lamps come on as the tram pulls into the stop
     id: 's11-dusk-lamps',
     dur: 6,
     query: { time: 22.08, weather: 'clear' },
-    setup: 'window.app.teleport(1100, 10)',
+    setup: 'window.app.teleport(1925, 8)',
     warm: 90,
     preroll: 'window.app.env.timeScale = 180',
-    path: { frame: 'tram', ease: 'inOut', keys: [
-      { t: 0, pos: [-52, 13, 44], target: [60, -3, 0], fov: 50 },
-      { t: 7, pos: [-42, 10, 37], target: [70, -3, 0], fov: 50 },
+    path: { frame: 'track', s: 2030, targetFrame: 'tram', ease: 'inOut', keys: [
+      { t: 0, pos: [0, -6.5, 1.8], target: [-14, 0, 2.2], fov: 46 },
+      { t: 6, pos: [-2, -6.8, 1.8], target: [-12, 0, 2.2], fov: 46 },
     ] },
   },
   {
     // night on Boulevard de la Sauvenière: lit windows, lamps, the tram's glow
     id: 's12-night-sauveniere',
-    dur: 6,
+    dur: 4,
     query: { time: 23.2, weather: 'clear' },
     setup: 'window.app.teleport(2235, 9)',
     warm: 90,
@@ -227,28 +296,29 @@ export const SHOTS: Shot[] = [
   {
     // rain at night through the windscreen, the wiper sweeping
     id: 's13-rain-cab',
-    dur: 5.5,
+    audio: true,
+    dur: 4,
     query: { time: 23, weather: 'rain', cam: 'cab' },
     setup: 'window.app.teleport(1620, 9)',
     warm: 150,
     look: [{ t: 0, yaw: 0, pitch: 2, zoom: 0.95 }, { t: 6, yaw: 3, pitch: 1, zoom: 0.92 }],
   },
   {
-    // snow
+    // snow at the Opéra stop: the tram pulls in past people waiting on the platform
     id: 's14-snow',
     dur: 4.5,
     query: { time: 11, weather: 'snow' },
-    setup: 'window.app.env.setSnowCover(0.85); window.app.teleport(1225, 9)',
-    warm: 120,
-    path: { frame: 'tram', ease: 'inOut', keys: [
-      { t: 0, pos: [-40, -7, 8], target: [-10, 0, 1.8], fov: 45 },
-      { t: 6, pos: [-32, -9, 6], target: [-8, 0, 1.8], fov: 45 },
+    setup: 'window.app.env.setSnowCover(0.9); window.app.teleport(2785, 7)',
+    warm: 90,
+    path: { frame: 'track', s: 2822, targetFrame: 'tram', ease: 'inOut', keys: [
+      { t: 0, pos: [0, 6, 1.7], target: [-8, 0, 2.0], fov: 48 },
+      { t: 4.5, pos: [-1, 6.4, 1.7], target: [-10, 0, 2.0], fov: 48 },
     ] },
   },
   {
     // autumn colours
     id: 's15-autumn',
-    dur: 4.5,
+    dur: 4,
     query: { time: 15.5, weather: 'clear', day: 296 },
     setup: 'window.app.teleport(1225, 9)',
     warm: 120,
@@ -260,6 +330,7 @@ export const SHOTS: Shot[] = [
   {
     // arrival at Place Saint-Lambert (terminus), evening light
     id: 's16-saint-lambert',
+    audio: true,
     dur: 8,
     query: { time: 20.5, weather: 'clear' },
     setup: 'window.app.teleport(3088, 4)',
@@ -270,16 +341,37 @@ export const SHOTS: Shot[] = [
     ] },
   },
   {
-    // finale: drone pull-up and back from the tram at sunset over the boulevard
+    // finale under the end card: Guillemins at sunset, the tram at its stop, slow pull-back and rise
     id: 's17-finale-drone',
-    dur: 12,
-    query: { time: 21.15, weather: 'partlyCloudy' },
-    setup: 'window.app.teleport(1150, 11)',
+    dur: 6.5,
+    query: { time: 21.25, weather: 'partlyCloudy', start: 0 },
+    warm: 150,
+    path: { frame: 'track', s: 203, ease: 'out', keys: [
+      { t: 0, pos: [30, -16, 3.5], target: [-45, 26, 6], fov: 44 },
+      { t: 6.5, pos: [46, -27, 9], target: [-45, 26, 4], fov: 46 },
+    ] },
+  },
+  {
+    // (captured, not used in v2: the canopy reads only as a sliver at the frame edge) Guillemins along the canopy, platform level
+    id: 'l1-gare-canopy',
+    dur: 5.5,
+    query: { time: 18, weather: 'clear', start: 0 },
+    warm: 150,
+    path: { frame: 'world', ease: 'inOut', keys: [
+      { t: 0, pos: [-30, 1.75, 42], target: [-40, 22, 200], fov: 60 },
+      { t: 5.5, pos: [-30, 2.0, 55], target: [-42, 24, 200], fov: 58 },
+    ] },
+  },
+  {
+    // LANDMARK Opéra Royal de Wallonie, morning light on the portico, slow push-in
+    id: 'l3-opera',
+    dur: 5.5,
+    query: { time: 10, weather: 'clear' },
+    setup: 'window.app.teleport(2815, 4)',
     warm: 90,
-    path: { frame: 'tram', ease: 'linear', keys: [
-      { t: 0, pos: [-14, 1.8, 5.2], target: [8, 0, 1.5], fov: 50 },
-      { t: 6.5, pos: [-75, 22, 62], target: [80, 0, 0], fov: 52 },
-      { t: 12, pos: [-105, 30, 88], target: [110, 0, 0], fov: 52 },
+    path: { frame: 'world', ease: 'inOut', keys: [
+      { t: 0, pos: [180, 1.8, -2087], target: [105, 14, -2028], fov: 50 },
+      { t: 5.5, pos: [168, 2.2, -2077], target: [105, 15, -2027], fov: 50 },
     ] },
   },
 ];

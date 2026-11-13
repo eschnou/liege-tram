@@ -76,7 +76,7 @@ print('loudness', res['loudness'])
 
 # sync
 MA = json.load(open(os.path.join(W, 'music-analysis.json')))
-on = np.array(MA['onsets']) - EDL['music_offset']
+on = np.array(EDL['film_onsets']) if 'film_onsets' in EDL else np.array(MA['onsets']) - EDL['music_offset']
 sync = []
 for s in EDL['shots'][1:]:
     t = s['start']; o = on[np.argmin(np.abs(on - t))]

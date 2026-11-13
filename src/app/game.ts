@@ -813,6 +813,9 @@ export async function createGame(deps: GameDeps) {
   const dynRes = new URLSearchParams(location.search).get('dynres') !== '0';
   /** Fixed frame time while the deterministic capture (capture.ts) drives the frames; null = real time. */
   let fixedDt: number | null = null;
+  /** Capture only: HUD presentation mode override, and a tap receiving each frame's audio inputs (offline sound). */
+  let hudModeOverride: 'drive' | 'ride' | null = null;
+  let audioTap: ((f: AudioFrame, dt: number) => void) | null = null;
 
   function gateLights(force?: boolean): void {
     let on: boolean;
@@ -1011,7 +1014,7 @@ export async function createGame(deps: GameDeps) {
     }
     prof.lap(P.mirrors);
     // audio
-    if (audio && fixedDt === null) {
+    if (audio && (fixedDt === null || audioTap)) {
       camera.getWorldDirection(fwdV);
       upV.set(0, 1, 0).applyQuaternion(camera.quaternion);
       const L = audioFrame.listener;
@@ -1032,7 +1035,8 @@ export async function createGame(deps: GameDeps) {
       const hint = place.update(dt, smp.pos[0], smp.pos[2], smp.tangent[0], smp.tangent[2]);
       audioFrame.openness = hint.openness;
       audioFrame.greenery = hint.greenery;
-      if (state !== 'paused') {
+      if (fixedDt !== null) audioTap?.(audioFrame, dt);
+      else if (state !== 'paused') {
         guard.run('audio', () => audio!.update(dt, audioFrame));
         guard.run('sons de la ville', () => soundscape?.update(dt, camera.position));
       }
@@ -1050,7 +1054,7 @@ export async function createGame(deps: GameDeps) {
         hudView.nextStation = nextStation;
       } else hudView.nextStation = undefined;
       hudView.clock = hhmm(env.state.timeOfDay);
-      hudView.mode = sim.mode;
+      hudView.mode = hudModeOverride ?? sim.mode;
       hudView.fps = Math.round(fps);
       hudView.schedule = updateSchedule(dt);
       hud.setLayout(hudLayout());
@@ -1416,6 +1420,8 @@ export async function createGame(deps: GameDeps) {
     capture: createCapture({
       frame,
       setFixedDt: (v) => (fixedDt = v),
+      setHudMode: (m) => (hudModeOverride = m),
+      setAudioTap: (fn) => (audioTap = fn),
       startLoop: () => {
         lastFrame = performance.now();
         renderer.setAnimationLoop(frame);

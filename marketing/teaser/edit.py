@@ -24,38 +24,59 @@ NF = int(round(TOTAL * FPS))
 OUT = os.path.join(HERE, 'liege-tram-simulator-teaser.mp4')
 
 # ───────────────────────── music structure → cut points ─────────────────────────
-M0 = 2.0  # the film starts 2.0 s into the cue (its first two seconds are a near-silent fade-in)
+# The cue (92 s) is edited, not regenerated: film starts 2.0 s in; 8 beats of the ambient intro are removed (raw 8.00 →
+# 12.83, 1 s equal-power crossfade at film 6.0) so the pulse arrives 4.8 s earlier, and 8 steady beats of the build are
+# played twice (raw 54.82 → 49.99 at film 47.99, beat-aligned, mid-section) so that the lift and the final hit keep their places.
 MA = json.load(open(os.path.join(W, 'music-analysis.json')))
 P = MA['period']  # 0.6037 s (99.4 BPM)
-ONSETS = [o - M0 for o in MA['onsets']]
-DROP = 19.226 - M0  # pulse enters (raw onset 19.226)
-LIFT = 57.632 - M0  # big lift (raw onset 57.632)
-HIT = 86.425 - M0  # final impact (raw onset 86.425)
+SPLICE1, SPLICE2 = 6.0, 47.99  # film times
+def raw_of(t):
+    """Raw cue time playing at film time t."""
+    return t + 2.0 if t < SPLICE1 else (t + 6.83 if t < SPLICE2 else t + 2.0)
+def films_of(r):
+    """Film times at which raw cue time r plays (0, 1 or 2 of them)."""
+    out = []
+    if 2.0 <= r < 8.0: out.append(r - 2.0)
+    if 12.83 <= r < 54.82 and r - 6.83 < SPLICE2: out.append(r - 6.83)
+    if r >= 49.99: out.append(r - 2.0)
+    return out
+ONSETS = sorted(t for o in MA['onsets'] for t in films_of(o))
+DROP = 19.226 - 6.83  # pulse enters (raw onset 19.226) → 12.40
+STEP = 47.578 - 6.83  # step-up (raw 47.578) → 40.75
+LIFT = 57.632 - 2.0  # big lift (raw onset 57.632) → 55.63
+HIT = 86.425 - 2.0  # final impact (raw onset 86.425) → 84.43
+M0 = 2.0
 
-def snap(t, win=0.1):
-    """Nearest detected onset within ±win s, else t."""
-    c = min(ONSETS, key=lambda o: abs(o - t))
-    return c if abs(c - t) <= win else t
+BEATS = sorted(t for b in MA['beats'] for t in films_of(b))
+
+def snap(t, win=0.06):
+    """Nearest analysed beat (phase-fitted grid, mapped through the splices), refined to an onset within ±win s."""
+    bt = min(BEATS, key=lambda x: abs(x - t)) if abs(min(BEATS, key=lambda x: abs(x - t)) - t) < 0.35 else t
+    c = min(ONSETS, key=lambda o: abs(o - bt))
+    return c if abs(c - bt) <= win else bt
 
 # shot: (id, film start, in-frame); each shot runs until the next one starts
 CUTS = [
-    ('s01-dawn-rails', 0.0, 15),
-    ('s02-guillemins-vault', 5.62, 10),
-    ('s03-guillemins-doors', 11.45, None),  # in-frame computed: the shot ends on its last captured frame (gong 1 s before the cut)
-    ('s04-cab-depart', DROP, 0),
-    ('s05-tour-paradis', snap(DROP + 8 * P), 37),
-    ('s06-pantograph', snap(DROP + 16 * P), 30),
-    ('s07-avroy-drone', snap(DROP + 24 * P), 20),
+    ('s01-dawn-rails', 0.0, 0),
+    ('s03-guillemins-doors', 5.50, None),  # ends on its last captured frame: warning beeps, doors close, gong 1 s before the drop
+    ('g1-cab-depart', DROP, 5),  # gameplay: the cab and HUD as the player sees them; departure at shot frame 17
+    ('s06-pantograph', snap(DROP + 10 * P), 25),
+    ('g2-cab-meet', snap(DROP + 18 * P), 0),  # gameplay: oncoming tram
+    ('s07-avroy-drone', snap(DROP + 25 * P), 20),
     ('s08-flyby', snap(DROP + 31 * P), 25),
-    ('s09-junction', snap(DROP + 39 * P), 60),
-    ('s10-charlemagne-boarding', snap(DROP + 47 * P), 0),
-    ('s11-dusk-lamps', snap(DROP + 55 * P), 10),
-    ('s12-night-sauveniere', LIFT, 20),
-    ('s13-rain-cab', snap(LIFT + 8 * P), 15),
-    ('s14-snow', snap(LIFT + 16 * P), 15),
-    ('s15-autumn', snap(LIFT + 22 * P), 0),
-    ('s16-saint-lambert', snap(LIFT + 28 * P, 0.15), None),  # ends on the arrival (last captured frame)
-    ('s17-finale-drone', snap(LIFT + 38 * P, 0.15), 0),  # continues under the end card
+    ('s09-junction', snap(DROP + 39 * P), 20),
+    ('g3-cab-arrive', STEP, 40),  # gameplay: braking onto the Charlemagne marker, doors
+    ('s10-charlemagne-boarding', snap(STEP + 10 * P), 0),
+    ('s11-dusk-lamps', snap(STEP + 16 * P), 15),
+    ('s02-guillemins-vault', LIFT, 30),  # landmarks passage
+    ('s05-tour-paradis', snap(LIFT + 8 * P), 30),
+    ('l3-opera', snap(LIFT + 16 * P), 10),
+    ('s16-saint-lambert', snap(LIFT + 24 * P), None),  # ends on the arrival
+    ('s12-night-sauveniere', snap(LIFT + 32 * P), 20),  # night / rain / snow / autumn, four beats each
+    ('s13-rain-cab', snap(LIFT + 36 * P), 20),
+    ('s14-snow', snap(LIFT + 40 * P), 0),
+    ('s15-autumn', snap(LIFT + 44 * P), 0),
+    ('s17-finale-drone', HIT, 0),  # under the end card
 ]
 def frame_of(t):
     return int(round(t * FPS))
@@ -88,18 +109,21 @@ def ev_frame(sid, typ, pred=lambda e: True):
 
 # ───────────────────────── on-screen text (card, in, out) ─────────────────────────
 END_IN = HIT
+E_ = {e['shot']: e for e in EDL}
+def span(sid, a=0.5, b=0.4): return (E_[sid]['start'] + a, E_[sid]['end'] - b)
 TEXT = [
-    ('place-guillemins', 6.40, 10.90),
-    ('claim-physics', DROP + 1.0, DROP + 4.45),
-    ('place-tour', EDL[4]['start'] + 0.6, EDL[4]['end'] - 0.45),
-    ('claim-battery', EDL[5]['start'] + 0.6, EDL[5]['end'] - 0.35),
-    ('claim-opendata', EDL[6]['start'] + 0.45, EDL[6]['end'] - 0.3),
-    ('claim-living', EDL[8]['start'] + 0.55, EDL[8]['end'] - 0.35),
-    ('word-night', LIFT + 0.5, EDL[11]['end'] - 0.4),
-    ('word-rain', EDL[12]['start'] + 0.45, EDL[12]['end'] - 0.35),
-    ('word-snow', EDL[13]['start'] + 0.35, EDL[13]['end'] - 0.3),
-    ('word-autumn', EDL[14]['start'] + 0.35, EDL[14]['end'] - 0.3),
-    ('place-saint-lambert', EDL[15]['start'] + 0.8, EDL[15]['end'] - 0.45),
+    ('claim-physics', DROP + 0.9, DROP + 5.4),
+    ('claim-battery', *span('s06-pantograph', 0.5, 0.35)),
+    ('claim-opendata', *span('s07-avroy-drone', 0.3, 0.25)),
+    ('claim-living', *span('s09-junction', 0.5, 0.35)),
+    ('land-guillemins', *span('s02-guillemins-vault')),
+    ('land-tour', *span('s05-tour-paradis')),
+    ('land-opera', *span('l3-opera')),
+    ('place-saint-lambert', *span('s16-saint-lambert')),
+    ('word-night', *span('s12-night-sauveniere', 0.2, 0.2)),
+    ('word-rain', *span('s13-rain-cab', 0.2, 0.2)),
+    ('word-snow', *span('s14-snow', 0.2, 0.2)),
+    ('word-autumn', *span('s15-autumn', 0.2, 0.15)),
     ('end', END_IN, TOTAL + 1),
 ]
 
@@ -198,33 +222,65 @@ def tp_limit(x, thr, look=0.002, release=0.08):
     print(f'  limiter: max gain reduction {-20 * np.log10(out.min()):.2f} dB, {100 * np.mean(out < 0.999):.2f} % of samples touched')
     return x * out[:, None]
 
+def build_music(n):
+    """The edited cue on the film timeline (see raw_of): two splices with equal-power crossfades."""
+    raw = load(os.path.join(W, 'music-raw.mp3'))
+    out = np.zeros((n, 2))
+    def seg(f0, f1, off, fin, fout):
+        a, b = int(f0 * SR), min(n, int(f1 * SR))
+        r0 = int((f0 + off) * SR)
+        x = raw[r0: r0 + (b - a)].copy()
+        k = len(x)
+        if fin > 0:
+            m = int(fin * SR); x[:m] *= np.sin(np.linspace(0, np.pi / 2, m))[:, None]
+        if fout > 0:
+            m = int(fout * SR); x[k - m:] *= np.cos(np.linspace(0, np.pi / 2, m))[:, None]
+        out[a:a + k] += x
+    seg(0.0, SPLICE1 + 0.5, 2.0, 0, 1.0)
+    seg(SPLICE1 - 0.5, SPLICE2 + 0.015, 6.83, 1.0, 0.03)
+    seg(SPLICE2 - 0.015, TOTAL, 2.0, 0.03, 0)
+    out[-int(0.4 * SR):] *= np.linspace(1, 0, int(0.4 * SR))[:, None]
+    return out
+
+# the simulator's own sound (render-audio.ts) per shot: target loudness of the used segment, LUFS (music leads)
+SIM_SOUND = {
+    's01-dawn-rails': -27, 'g1-cab-depart': -23, 's06-pantograph': -27, 'g2-cab-meet': -22, 's08-flyby': -23,
+    's09-junction': -28, 'g3-cab-arrive': -22, 's10-charlemagne-boarding': -25, 's16-saint-lambert': -27, 's13-rain-cab': -24,
+}
+
 def build_audio():
     n = int(TOTAL * SR)
-    mus = np.zeros((n, 2)); amb = np.zeros((n, 2)); fx = np.zeros((n, 2))
-    m = load(os.path.join(W, 'music-raw.mp3'))[int(M0 * SR):]
-    m = m[:n]
-    m[-int(0.4 * SR):] *= np.linspace(1, 0, int(0.4 * SR))[:, None]
-    mus[: len(m)] += m
+    mus = build_music(n); amb = np.zeros((n, 2)); fx = np.zeros((n, 2)); sim = np.zeros((n, 2))
     cues = []
     def cue(kind, name, t, **kw):
         cues.append({'kind': kind, 'name': name, 't': round(t, 3), **{k: v for k, v in kw.items() if isinstance(v, (int, float, str))}})
-
-    # ambience beds, following the cuts
+    cue('music', 'ElevenLabs cue "teaser": intro shortened by 8 beats (crossfade), 8 build beats repeated', 0.0, splice1=SPLICE1, splice2=SPLICE2)
     E = {e['shot']: e for e in EDL}
+
+    # the simulator's own sound, frame-synced (offline render of the recorded audio inputs)
+    for sid, target in SIM_SOUND.items():
+        e = E.get(sid)
+        if not e: continue
+        x = load(os.path.join(W, 'frames', sid, 'sim-audio.wav'))
+        a = int(e['in'] / FPS * SR)
+        xs = x[a: a + int((e['end'] - e['start'] + 0.12) * SR)]
+        L = measure_lufs(np.vstack([xs, xs, xs]))  # (tiled: gating needs a few seconds)
+        place(sim, xs, e['start'], target - L, 0.04, 0.12)
+        cue('sim', f'simulator sound: {sid}', e['start'], end=round(e['end'], 3), lufs_in=round(L, 1), target=target)
+
+    # ambience beds where there is no simulator sound
     beds = [
-        ('park', 's01-dawn-rails', 's01-dawn-rails', -4),
-        ('street-day', 's02-guillemins-vault', 's02-guillemins-vault', -6),
-        ('platform', 's02-guillemins-vault', 's03-guillemins-doors', -3),
-        ('street-day', 's04-cab-depart', 's07-avroy-drone', -15),
-        ('street-day', 's08-flyby', 's09-junction', -11),
-        ('platform', 's10-charlemagne-boarding', 's10-charlemagne-boarding', -7),
-        ('park', 's11-dusk-lamps', 's11-dusk-lamps', -13),
+        ('park', 's01-dawn-rails', 's01-dawn-rails', -10),
+        ('platform', 's03-guillemins-doors', 's03-guillemins-doors', -3),
+        ('street-day', 's02-guillemins-vault', 's02-guillemins-vault', -9),
+        ('street-day', 's07-avroy-drone', 's07-avroy-drone', -14),
+        ('night-city', 's11-dusk-lamps', 's11-dusk-lamps', -9),
+        ('street-day', 's05-tour-paradis', 's05-tour-paradis', -11),
+        ('street-day', 'l3-opera', 'l3-opera', -11),
         ('night-city', 's12-night-sauveniere', 's12-night-sauveniere', -9),
-        ('rain-heavy', 's13-rain-cab', 's13-rain-cab', -6),
-        ('street-day', 's14-snow', 's14-snow', -18),
-        ('park', 's15-autumn', 's15-autumn', -14),
-        ('street-day', 's16-saint-lambert', 's16-saint-lambert', -10),
-        ('crowd', 's16-saint-lambert', 's16-saint-lambert', -16),
+        ('platform', 's14-snow', 's14-snow', -12),
+        ('park', 's15-autumn', 's15-autumn', -13),
+        ('park', 's17-finale-drone', 's17-finale-drone', -16),
     ]
     for i, (name, a, b, g) in enumerate(beds):
         t0, t1 = E[a]['start'], E[b]['end']
@@ -234,35 +290,32 @@ def build_audio():
 
     sfx = lambda f: load(os.path.join(AUD, 'sfx', f + '.mp3'))
     ann = lambda f: load(os.path.join(AUD, 'announcements', f + '.mp3'))
-    # S03: door warning beeps until the doors move, door mechanism, closed chime + departure gong (sim events)
+    # S03 (no recorded sound): door mechanism at the cut-in, closed chime, departure gong on the simulation's bell event
     s3 = 's03-guillemins-doors'
     t_motion = film_time(s3, ev_frame(s3, 'doorMotion', lambda e: e.get('opening') is False))
     t_bell = film_time(s3, ev_frame(s3, 'bell', lambda e: e.get('on') is True))
-    beeps = sfx('door-warning')[int(0.05 * SR): int(2.13 * SR)]
     t_warn = max(E[s3]['start'], film_time(s3, ev_frame(s3, 'doorChime', lambda e: e.get('kind') == 'closeWarning')))
+    beeps = sfx('door-warning')[int(0.05 * SR): int(2.13 * SR)]
     reps = np.tile(beeps, (int((t_motion - t_warn) / 2.08) + 2, 1))[: int((t_motion - t_warn + 0.15) * SR)]
     place(fx, reps, t_warn, -9, 0.02, 0.08); cue('sfx', 'door-warning', t_warn, end=round(t_motion, 3))
-    place(fx, sfx('door-close'), t_motion - 0.05, -6); cue('sfx', 'door-close', t_motion)
+    place(fx, sfx('door-close'), max(E[s3]['start'], t_motion - 0.05), -6); cue('sfx', 'door-close', t_motion)
     place(fx, sfx('chime-closed'), t_bell - 0.9, -12); cue('sfx', 'chime-closed', t_bell - 0.9)
     place(fx, sfx('gong-a'), t_bell, -1); cue('sfx', 'gong-a (departure gong, sim bell event)', t_bell)
-    place(fx, sfx('gong-b'), t_bell + 0.55, -3); cue('sfx', 'gong-b', t_bell + 0.55)
-    # S08: the fly-by passes the lens (nose abeam the camera, s = 1385)
+    # S08: a light synthetic whoosh on top of the simulator's pass-by
     t_pass = E['s08-flyby']['start'] + (100 - E['s08-flyby']['in']) / FPS
-    place(fx, whoosh(1.6, 0.55, 200, 3500, 5), t_pass - 0.88, -8); cue('sfx', 'whoosh (synth, fly-by)', t_pass)
-    # announcement before Charlemagne, doors at Charlemagne
-    t_ann = E['s10-charlemagne-boarding']['start'] - 2.75
+    place(fx, whoosh(1.6, 0.55, 200, 3500, 5), t_pass - 0.88, -15); cue('sfx', 'whoosh (synth, fly-by)', t_pass)
+    # announcement before Charlemagne (over the junction, before the braking shot)
+    t_ann = E['g3-cab-arrive']['start'] - 2.4
     place(fx, sfx('pa-chime'), t_ann - 1.15, -10); cue('sfx', 'pa-chime', t_ann - 1.15)
     place(fx, ann('next-charlemagne'), t_ann, -1); cue('voice', 'Prochain arrêt : Charlemagne', t_ann)
-    t_open = E['s10-charlemagne-boarding']['start']
-    place(fx, sfx('chime-open'), t_open - 0.1, -11); cue('sfx', 'chime-open', t_open - 0.1)
-    place(fx, sfx('door-open'), t_open, -7); cue('sfx', 'door-open', t_open)
     # terminus announcement at Place Saint-Lambert
-    t_term = E['s16-saint-lambert']['start'] + 1.2
+    t_term = E['s16-saint-lambert']['start'] + 0.9
     place(fx, sfx('pa-chime'), t_term - 1.15, -10); cue('sfx', 'pa-chime', t_term - 1.15)
     place(fx, ann('terminus-place-saint-lambert'), t_term, -1); cue('voice', 'Terminus : Place Saint-Lambert. Tous les voyageurs descendent.', t_term)
     # end card: rising whoosh into the final hit + sub boom
     place(fx, whoosh(1.4, 0.92, 150, 6000, 9), HIT - 1.29, -10); cue('sfx', 'whoosh (synth, into the end card)', HIT)
     place(fx, boom(), HIT, -9); cue('sfx', 'boom (synth, end card)', HIT)
+    amb += sim
 
     # ducking: music under the announcements (smooth gain curve)
     g = np.ones(n)
@@ -364,7 +417,7 @@ def build_poster():
 
 if __name__ == '__main__':
     steps = sys.argv[1:] or ['audio', 'video', 'web', 'poster']
-    edl = {'fps': FPS, 'total': TOTAL, 'music_offset': M0, 'drop': DROP, 'lift': LIFT, 'hit': HIT, 'shots': EDL,
+    edl = {'fps': FPS, 'total': TOTAL, 'music_offset': M0, 'film_onsets': [round(o, 4) for o in ONSETS], 'splices': [SPLICE1, SPLICE2], 'drop': DROP, 'lift': LIFT, 'hit': HIT, 'shots': EDL,
            'text': [{'card': c, 'in': round(a, 3), 'out': round(min(b, TOTAL), 3)} for c, a, b in TEXT]}
     for e in EDL: print(f"{e['start']:6.2f}–{e['end']:6.2f}  {e['shot']:26s} frames {e['in']}–{e['in'] + e['f1'] - e['f0'] - 1}")
     if 'audio' in steps: edl['sound'] = build_audio()

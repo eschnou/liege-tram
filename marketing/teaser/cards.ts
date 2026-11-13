@@ -9,7 +9,7 @@ import { badgeHTML, wordmarkHTML } from '../../src/brand/brand.ts';
 type Card =
   | { kind: 'claim'; kicker?: string; title: string[]; sub?: string; top?: boolean }
   | { kind: 'place'; kicker: string; title: string }
-  | { kind: 'word'; title: string }
+  | { kind: 'word'; title: string; scrim?: number }
   | { kind: 'end' }
   | { kind: 'poster' };
 
@@ -22,8 +22,11 @@ export const CARDS: Record<string, Card> = {
   'claim-living': { kind: 'claim', kicker: 'Traffic · signals · pedestrians', title: ['A living city'] },
   'word-night': { kind: 'word', title: 'Night' },
   'word-rain': { kind: 'word', title: 'Rain' },
-  'word-snow': { kind: 'word', title: 'Snow' },
+  'word-snow': { kind: 'word', title: 'Snow', scrim: 0.62 },
   'word-autumn': { kind: 'word', title: 'Autumn' },
+  'land-guillemins': { kind: 'place', kicker: 'Santiago Calatrava’s station', title: 'Gare des Guillemins' },
+  'land-tour': { kind: 'place', kicker: 'Liège landmarks', title: 'Tour Paradis' },
+  'land-opera': { kind: 'place', kicker: 'Liège landmarks', title: 'Opéra Royal de Wallonie' },
   'place-saint-lambert': { kind: 'place', kicker: 'Line T1 · 8 stops · 3.3 km of track', title: 'Place Saint-Lambert' },
   end: { kind: 'end' },
   poster: { kind: 'poster' },
@@ -73,7 +76,7 @@ function render(id: string): string {
         <div class="title">${c.title.join('<br>')}</div>${rail}
         ${c.sub ? `<div class="sub">${c.sub}</div>` : ''}</div></div>`;
     case 'word':
-      return `<div class="scrim-c"></div><div class="word"><span>${c.title}</span></div>`;
+      return `<div class="scrim-c"${c.scrim ? ` style="background: radial-gradient(48% 34% at 50% 52%, rgba(4,5,8,${c.scrim}) 0%, rgba(4,5,8,0) 100%)"` : ''}></div><div class="word"><span>${c.title}</span></div>`;
     case 'end':
       return `<div class="end"><div class="stack">
           ${wordmarkHTML({ size: 'lg', subtitle: false, badge: true })}

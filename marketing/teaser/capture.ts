@@ -53,6 +53,8 @@ try {
   const info = await page.evaluate(`(() => { const r = window.app.renderer; return { buffer: [r.domElement.width, r.domElement.height], pr: r.getPixelRatio(), post: !!window.app.post, programs: window.app.programCount }; })()`);
   console.log(`[${shot.id}] loaded in ${((Date.now() - t0) / 1000).toFixed(0)} s · ${JSON.stringify(info)}`);
   await page.evaluate(`window.app.capture.begin({ fps: ${FPS} })`);
+  if (shot.hud) await page.evaluate(`(T.hudPrep(), window.app.capture.hudMode(${JSON.stringify(shot.hudMode ?? 'drive')}))`);
+  if (shot.audio && !stills) await page.evaluate(`window.app.capture.recordAudio(true)`);
   if (shot.setup) await page.evaluate(shot.setup);
   await page.evaluate(`window.app.capture.path(${JSON.stringify(shot.path ?? null)})`);
   await page.evaluate(`window.app.capture.look(${JSON.stringify(shot.look ?? null)})`);
@@ -81,9 +83,9 @@ try {
     for (const a of shot.actions ?? []) if (a.f === f) await page.evaluate(a.js);
     const grab = !stills || want.has(f);
     const name = stills ? `${shot.id}-f${String(f).padStart(5, '0')}.jpg` : `f${String(f).padStart(5, '0')}.jpg`;
-    if (grab && shot.hud) {
-      await page.evaluate(`window.app.capture.step(1)`);
-      await page.screenshot({ path: join(outDir, name), type: 'jpeg', quality: 95 });
+    if (shot.hud) {
+      await page.evaluate(`(window.app.capture.step(1), T.tickHud())`);
+      if (grab) await page.screenshot({ path: join(outDir, name), type: 'jpeg', quality: 95 });
     } else if (grab) {
       const data = (await page.evaluate(`window.app.capture.step(1, { type: 'image/jpeg', quality: 0.95 })`)) as string;
       writeFileSync(join(outDir, name), Buffer.from(data.slice(data.indexOf(',') + 1), 'base64'));
@@ -94,6 +96,7 @@ try {
   const events = await page.evaluate(`window.app.capture.events()`);
   if (!stills) {
     writeFileSync(join(outDir, 'events.json'), JSON.stringify({ shot: shot.id, fps: FPS, frames: total, url, events }, null, 1));
+    if (shot.audio) writeFileSync(join(outDir, 'audio.json'), JSON.stringify(await page.evaluate(`window.app.capture.audioFrames()`)));
     console.log(`[${shot.id}] ${total} frames in ${((Date.now() - tc) / 1000).toFixed(0)} s → ${outDir}`);
   } else console.log(`[${shot.id}] events: ${JSON.stringify(events).slice(0, 1500)}`);
 } finally {
