@@ -32,7 +32,7 @@ artifacts in `dist/`); any static host works the same way.
 |---|---|---|
 | `npm run data` | open data → `public/data/world.json`, `terrain.bin`, `line.json` | network (Overpass, Walloon geoservices) |
 | `npm run bake` | ground surface partition → `public/data/ground.bin`, `ground.json`, `surface.bin` | CPU, a few minutes |
-| `node tools/bake-people/…` | pedestrian avatars → `public/assets/life/people` | see `public/assets/life/SOURCES.md` |
+| `node tools/bake-people/bake.ts` | pedestrian avatars → `public/assets/life/people` | see `public/assets/life/SOURCES.md` |
 | `node --env-file=.env tools/audio-gen/generate.ts` | voices, sound effects, music → `public/assets/audio` | `ELEVENLABS_API_KEY` in a local `.env` (git-ignored) |
 
 Architecture and module ownership: `docs/ARCHITECTURE.md`. Facts about the vehicle and the line, with sources:
