@@ -30,7 +30,7 @@ import { FIG_TEXELS, writeAccessory, writeFigurePose, type FigureIn } from './po
 import { SurfaceLift } from './surface.ts';
 import { OtherTrams, passengerSpots } from './trams.ts';
 import { ARTIC, buildVehicleGeometries, SCOOTER, VLODS, VT, VT_COUNT, wheelInfo } from './vehicleGeo.ts';
-import { BODY_SPECS, bodyParamTexture, frontZ } from './vehicleBody.ts';
+import { BODY_SPECS, bodyParamTexture, busSeats, frontZ } from './vehicleBody.ts';
 import { createVehicleMaterial, createVehicleDepthMaterial, createVehicleGlassMaterial } from './vehicleMat.ts';
 import { loadPeople } from './people/assets.ts';
 import { ACT, Crowd, HOLD, POOL, type PersonIn } from './people/crowd.ts';
@@ -149,10 +149,10 @@ function vehicleColours(type: number, colour: number, out: { paint: number; meta
     case VT.bus:
     case VT.articF:
     case VT.articR:
-      // TEC: yellow body, dark red skirt and roof pods
-      out.paint = 0xf0b90b;
+      // TEC-like: yellow body, light grey lower band, roof and pods
+      out.paint = 0xf2b705;
       out.metal = 0.0;
-      out.c2 = 0x8a1a1e;
+      out.c2 = 0xd5d8d9;
       break;
     case VT.bicycle:
       out.paint = [0x1a1c20, 0x2b4a7a, 0xb02a22, 0xe8e6e0, 0x3a6a3a, 0x7a7e84, 0x0e0f11, 0xd8b030][Math.floor(u * 8)];
@@ -270,7 +270,27 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   group.add(P.mesh);
 
   // ── crowd: real people (baked Rocketbox characters), loaded lazily; the procedural figures stand in until then
-  const crowdCap = pCap + vCap + paxCap;
+  // + seated passengers of the near buses (front sections), first come first served
+  const busPaxCap = life && !quest ? 28 : 0;
+  const crowdCap = pCap + vCap + paxCap + busPaxCap;
+  const iBus0 = pCap + vCap + paxCap;
+  const seatsOf: (number[][] | null)[] = [];
+  for (let t = 0; t < VT_COUNT; t++) seatsOf.push(BODY_SPECS[t]?.bus && t !== VT.articR ? busSeats(BODY_SPECS[t]) : null);
+  let busPaxUsed = 0;
+  /** passengers on the seats of bus `id` drawn at pose (cx, y, cz, yaw) */
+  function busPassengers(c: Crowd, id: number, type: number, cx: number, y: number, cz: number, yaw: number, d2: number): void {
+    const seats = seatsOf[type];
+    if (!seats) return;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    for (let k = 0; k < seats.length && busPaxUsed < busPaxCap; k++) {
+      if (hash01(id, 60 + k) > 0.42) continue;
+      const lx = seats[k][0], ly = seats[k][1], lz = seats[k][2];
+      pin.key = 0x40000000 + ((id & 0xffff) << 6) + k; pin.slot = 3300 + busPaxUsed; pin.seed = (id * 31 + k * 7919) >>> 0; pin.pool = POOL.passenger;
+      pin.act = ACT.sit; pin.hold = HOLD.none; pin.v = 0; pin.phase = 0; pin.d2 = d2; pin.backpack = false; pin.umbrella = 0; pin.char = -1;
+      c.person(iBus0 + busPaxUsed, pin, cx + lx * cy + lz * sy, y + ly, cz - lx * sy + lz * cy, yaw);
+      busPaxUsed++;
+    }
+  }
   const crowdData = new InstanceData(Math.max(1, crowdCap * 3), CROWD_TEXELS);
   disposables.push(crowdData.texture);
   let crowd: Crowd | null = null;
@@ -669,8 +689,8 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         glassAt(k, t, V.cur[k] % VLODS, M);
         blob(k, M, (BODY_SPECS[t]?.W ?? 2.5) + 0.45, vGeo.length[t] + 0.6);
         const sp = BODY_SPECS[t];
-        if (crowd && sp && !e.empty && V.cur[k] % VLODS === 0) {
-          const lx = -0.37, lz = sp.zFS + frontZ(sp) + 0.05, cyw = Math.cos(e.yaw), syw = Math.sin(e.yaw);
+        if (crowd && sp && sp.seatY > 0 && !e.empty && V.cur[k] % VLODS === 0) {
+          const lx = sp.driverX ?? -0.37, lz = sp.zFS + frontZ(sp) + 0.05, cyw = Math.cos(e.yaw), syw = Math.sin(e.yaw);
           pin.key = 0x31000000 + k; pin.slot = 2048 + 900 + k; pin.seed = 4000 + k * 77; pin.pool = POOL.adult;
           pin.act = ACT.sit; pin.hold = HOLD.none; pin.v = 0; pin.phase = 0; pin.d2 = (e.x - camPos.x) ** 2 + (e.z - camPos.z) ** 2;
           pin.backpack = false; pin.umbrella = 0; pin.char = -1;
@@ -706,13 +726,15 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         show(V, t, t * VLODS + vlod);
         glassAt(t, t, vlod, M);
         if (t !== VT.bicycle && t !== VT.scooter) blob(t, M, (BODY_SPECS[t]?.W ?? 2.5) + 0.45, len + 0.6);
-        if (crowd && vlod === 0 && BODY_SPECS[t] && !L.empty) {
+        if (crowd && vlod === 0 && BODY_SPECS[t] && BODY_SPECS[t].seatY > 0 && !L.empty) {
           const sp = BODY_SPECS[t];
-          const lx = -0.37, lz = sp.zFS + frontZ(sp) + 0.05;
+          const lx = sp.driverX ?? -0.37, lz = sp.zFS + frontZ(sp) + 0.05;
           const cyw = Math.cos(L.yaw), syw = Math.sin(L.yaw);
           pin.key = 0x30000000 + t; pin.slot = 2048 + t; pin.seed = 777 + t * 31; pin.pool = POOL.adult;
           pin.act = ACT.sit; pin.hold = HOLD.none; pin.v = 0; pin.phase = 0; pin.d2 = 0; pin.backpack = false; pin.umbrella = 0; pin.char = -1;
           crowd.person(iRider0 + t, pin, cx + lx * cyw + lz * syw, ground.heightAt(cx, cz) + sp.seatY, cz - lx * syw + lz * cyw, L.yaw);
+          busPaxUsed = 0;
+          if (sp.bus) busPassengers(crowd, 555000 + t * 3, t, cx, ground.heightAt(cx, cz), cz, L.yaw, 0);
         }
         if (t === VT.articF) {
           const tcx = cx - fx * (ARTIC.front / 2 + ARTIC.rear / 2 - 0.15), tcz = cz - fz * (ARTIC.front / 2 + ARTIC.rear / 2 - 0.15);
@@ -720,6 +742,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           V.mesh.setMatrixAt(VT_COUNT, M);
           writeVehicleData(VT_COUNT, s, L.flags);
           show(V, VT_COUNT, VT.articR * VLODS + vlod);
+          glassAt(VT_COUNT, VT.articR, vlod, M);
         }
         if (t === VT.bicycle || t === VT.scooter) {
           pose(M, cx, ground.heightAt(cx, cz), cz, L.yaw, 0, 0);
@@ -835,6 +858,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
     counters.vehicles = counters.vehNear = counters.trailers = counters.figures = counters.accessories = counters.riders = counters.drivers = counters.passengers = 0;
     counters.lod[0] = counters.lod[1] = counters.lod[2] = 0;
     crowd?.begin(frame.time, dt);
+    busPaxUsed = 0;
 
     if (life && V) {
       const b = life.blend(sim.alpha);
@@ -946,6 +970,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           const yt = ground.heightAt(tcx, tcz);
           pose(M, tcx, yt, tcz, ty, 0, 0);
           V.mesh.setMatrixAt(instT, M);
+          glassAt(instT, VT.articR, lod, M);
           blob(instT, M, 3.0, ARTIC.rear + 0.5);
           writeVehicleData(instT, s, flags);
           show(V, instT, VT.articR * VLODS + lod);
@@ -981,17 +1006,18 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
           writeFigure(instR, look, crank - Math.floor(crank), speed, bike ? MODE.cycle : MODE.scooter, look.gest & GEST.shortSleeves, look.opts & ~((1 << OPT.coat) | (1 << OPT.skirt) | (1 << OPT.handbag)), 0, hash01(id, 2), look.accent);
           show(P, instR, G_HUMAN + (d2 < p0Dist2 ? 0 : d2 < p1Dist2 ? 1 : 2));
           counters.riders++;
-        } else if (crowd && near && BODY_SPECS[type]) {
+        } else if (crowd && near && BODY_SPECS[type] && BODY_SPECS[type].seatY > 0) {
           // driver (left-hand drive), seen through the cut windows of the near level
           hide(P, instR);
           const sp = BODY_SPECS[type];
-          const lx = -0.37, lz = sp.zFS + frontZ(sp) + 0.05;
+          const lx = sp.driverX ?? -0.37, lz = sp.zFS + frontZ(sp) + 0.05;
           const cy = Math.cos(yaw), sy = Math.sin(yaw);
           pin.key = 0x30000000 + id; pin.slot = 2048 + (id & 1023); pin.seed = (id * 2246822519) >>> 0; pin.pool = POOL.adult;
           pin.act = ACT.sit; pin.hold = HOLD.none; pin.v = 0; pin.phase = 0; pin.d2 = d2;
           pin.backpack = false; pin.umbrella = 0; pin.char = -1;
           crowd.person(iRider0 + i, pin, cx + lx * cy + lz * sy, y + sp.seatY, cz - lx * sy + lz * cy, yaw);
           counters.drivers++;
+          if (sp.bus) busPassengers(crowd, id, type, cx, y, cz, yaw, d2);
         } else {
           hide(P, instR);
           crowd?.hide(iRider0 + i);
@@ -1228,6 +1254,7 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
         crowd?.hide(iPax0 + k);
       }
     counters.passengers = nPax;
+    if (crowd) for (let k = busPaxUsed; k < busPaxCap; k++) crowd.hide(iBus0 + k);
     crowd?.end();
 
     vData.texture.needsUpdate = true;

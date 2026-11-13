@@ -4,7 +4,7 @@
  *   type.radius for wheel vertices; interior parameters for glass vertices; 0 elsewhere), aBody (lofted car bodies:
  *   z from the front, ring parameter, arc lengths from the belt and the glass top; see vehicleBody.ts).
  * Cars, vans, taxi, emergency and the light truck's cab are built by vehicleBody.ts (three levels of detail, plus the
- * near level's window geometry); buses keep the loft below.
+ * near level's window geometry), and so are the buses (buildLoftBus).
  * Local frame: forward = -Z, up = +Y, origin on the ground at the centre of the footprint (the simulation's pose).
  *
  * Bodies are lofted: a cross-section ring (sill, shoulder, belt, glass, roof) is evaluated at stations along the
@@ -15,7 +15,7 @@
 import type { BufferGeometry } from 'three';
 import { DISPLAY_UV, PLATE_UV, decalUV, DECAL } from './atlas.ts';
 import { GeoBuf, type V3 } from './geo.ts';
-import { BODY_SPECS, bodyShell, cabin, exterior, topY, TRUCK_CAB, wheelLathe, type BodySpec } from './vehicleBody.ts';
+import { BODY_SPECS, bodyShell, busCabin, busExterior, cabin, exterior, topY, TRUCK_CAB, wheelLathe, type BodySpec } from './vehicleBody.ts';
 
 export const PART = {
   paint: 0, glass: 1, under: 2, trim: 3, chrome: 4, tyre: 5, rim: 6, head: 7, tail: 8, brake: 9, ind: 10, rev: 11,
@@ -37,270 +37,7 @@ export const VLODS = 3;
 /** Lengths used for posing (front section of an articulated bus, etc.). */
 export const ARTIC = { front: 11.1, rear: 6.9, hitchFromFront: 10.6 } as const;
 
-export interface CarProfile {
-  L: number; W: number; H: number;
-  wb: number; fo: number; R: number; tw: number; gc: number; sill: number;
-  /** side profile, z from the front bumper (m) */
-  nose: number; cowlZ: number; cowlY: number; roofFZ: number; roofRZ: number; rgZ: number; deckY: number; tailY: number;
-  beltF: number; beltR: number;
-  sideGlass: [number, number];
-  tumble: number;
-  frontRound: number; rearRound: number;
-  /** glass top below the roof (cars 0.07, buses 0.3) */
-  glassDrop: number;
-  /** windscreen in the front cap above the belt (buses, trucks) */
-  capGlassFront?: boolean;
-  capGlassRear?: boolean;
-  doors?: [number, number][];
-  /** interior hint: seat-back top height, front / rear seat z from the front; bus mode = rows of passengers */
-  seatTop: number; zFS: number; zRS: number; bus?: boolean;
-  headY: number; tailLampY: number; plateFY: number; plateRY: number;
-  /** extra wheels (z from the front), e.g. articulated / trucks */
-  axles?: number[];
-  arches?: boolean;
-}
-
-const BUS: CarProfile = {
-  L: 12, W: 2.55, H: 3.05, wb: 5.9, fo: 2.7, R: 0.5, tw: 0.3, gc: 0.3, sill: 0.36,
-  nose: 2.9, cowlZ: 0.05, cowlY: 2.96, roofFZ: 0.45, roofRZ: 11.6, rgZ: 12, deckY: 2.95, tailY: 2.95,
-  beltF: 1.05, beltR: 1.12, sideGlass: [0.22, 11.15], tumble: 0.96, frontRound: 0.3, rearRound: 0.25, glassDrop: 0.32,
-  capGlassFront: true, capGlassRear: true, doors: [[0.38, 1.55], [5.0, 6.22]],
-  seatTop: 1.55, zFS: 2, zRS: 11, bus: true, headY: 0.62, tailLampY: 0.75, plateFY: 0.42, plateRY: 0.55,
-};
-const ARTIC_F: CarProfile = {
-  ...BUS, L: ARTIC.front, wb: 5.8, roofRZ: ARTIC.front, rgZ: ARTIC.front, rearRound: 0.01, deckY: 3.05, tailY: 3.05,
-  sideGlass: [0.22, ARTIC.front - 0.4], capGlassRear: false, doors: [[0.38, 1.55], [4.45, 5.67], [9.1, 10.32]],
-};
-const ARTIC_R: CarProfile = {
-  ...BUS, L: ARTIC.rear, wb: 0, fo: 4.75, nose: 3.05, cowlY: 3.05, roofFZ: 0.01, frontRound: 0.01, sideGlass: [0.3, ARTIC.rear - 0.9],
-  capGlassFront: false, doors: [[0.6, 1.82]], zFS: 0, zRS: ARTIC.rear,
-};
-
-/** z ranges of the wheels (from the front) */
-function axlesOf(p: CarProfile): number[] {
-  if (p.axles) return p.axles;
-  if (p.wb <= 0) return [p.fo];
-  return [p.fo, p.fo + p.wb];
-}
-
-// ───────────────────────── loft ─────────────────────────
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-function clamp01(t: number): number {
-  return t < 0 ? 0 : t > 1 ? 1 : t;
-}
-function pw(pts: [number, number][], z: number): number {
-  if (z <= pts[0][0]) return pts[0][1];
-  for (let i = 1; i < pts.length; i++) {
-    if (z <= pts[i][0]) {
-      const t = (z - pts[i - 1][0]) / Math.max(1e-6, pts[i][0] - pts[i - 1][0]);
-      // smooth the joints a little (smoothstep blend of linear segments)
-      return lerp(pts[i - 1][1], pts[i][1], t);
-    }
-  }
-  return pts[pts.length - 1][1];
-}
-
-interface LoftCtx {
-  p: CarProfile;
-  topPts: [number, number][];
-  zone(z: number): 'hood' | 'ws' | 'roof' | 'rg' | 'deck';
-}
-
-function makeCtx(p: CarProfile): LoftCtx {
-  const soft = !p.capGlassFront && p.nose < 1.5;
-  const topPts: [number, number][] = soft
-    ? [
-        [0, p.nose - 0.17], [0.05, p.nose - 0.08], [0.15, p.nose - 0.02], [0.32, p.nose + 0.01], [p.cowlZ, p.cowlY], [p.roofFZ, p.H - 0.02],
-        [lerp(p.roofFZ, p.roofRZ, 0.5), p.H], [p.roofRZ, p.H - 0.03], [p.rgZ, p.deckY], [Math.max(p.rgZ, p.L - 0.22), p.tailY],
-        [p.L - 0.07, p.tailY - 0.05], [p.L, p.tailY - 0.15],
-      ]
-    : [
-        [0, p.nose - 0.05], [0.07, p.nose], [p.cowlZ, p.cowlY], [p.roofFZ, p.H - 0.02], [lerp(p.roofFZ, p.roofRZ, 0.5), p.H],
-        [p.roofRZ, p.H - 0.03], [p.rgZ, p.deckY], [Math.max(p.rgZ, p.L - 0.06), p.tailY], [p.L, p.tailY - 0.04],
-      ];
-  // keep the abscissae increasing
-  for (let i = 1; i < topPts.length; i++) if (topPts[i][0] < topPts[i - 1][0] + 1e-3) topPts[i][0] = topPts[i - 1][0] + 1e-3;
-  return {
-    p,
-    topPts,
-    zone(z) {
-      if (z < p.cowlZ) return 'hood';
-      if (z < p.roofFZ) return 'ws';
-      if (z < p.roofRZ) return 'roof';
-      if (z < p.rgZ) return 'rg';
-      return 'deck';
-    },
-  };
-}
-
-/** Right-side ring (x >= 0) at distance z from the front: 9 points [x, y]. */
-function ring(c: LoftCtx, z: number, arches: boolean): [number, number][] {
-  const p = c.p;
-  const top = pw(c.topPts, z);
-  const belt = lerp(p.beltF, p.beltR, z / p.L);
-  const yb = Math.min(belt, top - 0.004);
-  // plan rounding
-  const ff = clamp01((p.frontRound - z) / Math.max(1e-3, p.frontRound));
-  const fr = clamp01((z - (p.L - p.rearRound)) / Math.max(1e-3, p.rearRound));
-  const soft = !p.capGlassFront && p.nose < 1.5;
-  const hw = (p.W / 2) * (1 - (soft ? 0.2 : 0.13) * ff * ff - (soft ? 0.14 : 0.1) * fr * fr);
-  // bumper lower edge curls up at the ends
-  const ef = soft ? Math.max(clamp01((0.16 - z) / 0.16), clamp01((z - (p.L - 0.14)) / 0.14)) : 0;
-  const gcz = p.gc + 0.12 * ef * ef;
-  const g = clamp01((top - yb) / 0.22);
-  const hwR = hw * lerp(1, p.tumble, g);
-  // sill / wheel arches
-  let ys = p.sill;
-  if (arches) {
-    for (const az of axlesOf(p)) {
-      const Ra = p.R + 0.06;
-      const dz = z - az;
-      if (Math.abs(dz) < Ra) ys = Math.max(ys, p.R + Math.sqrt(Ra * Ra - dz * dz) * 0.97);
-    }
-  }
-  ys = Math.min(Math.max(ys, gcz + 0.05), yb - 0.08);
-  const y3 = Math.min(yb - 0.03, Math.max(ys + 0.04, p.gc + 0.55 * (yb - p.gc)));
-  const y5 = yb + lerp(0.006, 0.03, g);
-  const y6 = Math.max(y5 + 0.002, top - lerp(0.0, p.glassDrop, g) - 0.002);
-  return [
-    [0, gcz],
-    [hw - 0.13, gcz],
-    [hw - 0.012, ys],
-    [hw + 0.012, y3],
-    [hw - 0.004, yb],
-    [lerp(hw - 0.045, hw - 0.05, g), y5],
-    [lerp(hw - 0.16, hwR, g), y6],
-    [lerp(hw - 0.38, hwR - 0.09, g), top],
-    [0, top + 0.012 + 0.02 * g],
-  ];
-}
-
 const VATTR = { aUv: 2, aPart: 1, aWheel: 4, aBody: 4 };
-
-function stationsFor(p: CarProfile, step: number, arches: boolean): number[] {
-  const zs = new Set<number>();
-  for (let z = 0; z <= p.L + 1e-6; z += step) zs.add(+z.toFixed(4));
-  zs.add(p.L);
-  for (const z of [p.cowlZ, p.roofFZ, p.roofRZ, p.rgZ, p.sideGlass[0], p.sideGlass[1], 0.07, p.L - 0.06, p.frontRound, p.L - p.rearRound]) if (z > 0 && z < p.L) zs.add(+z.toFixed(4));
-  for (const d of p.doors ?? []) for (const z of d) zs.add(+z.toFixed(4));
-  if (arches)
-    for (const az of axlesOf(p)) {
-      const Ra = p.R + 0.06;
-      const n = step < 0.2 ? 14 : 6;
-      for (let k = 0; k <= n; k++) {
-        const z = az - Ra + (2 * Ra * k) / n;
-        if (z > 0 && z < p.L) zs.add(+z.toFixed(4));
-      }
-    }
-  // front-end rounding needs a few close stations
-  if (step < 0.2) for (const z of [0.02, 0.04, 0.12, p.L - 0.02, p.L - 0.04, p.L - 0.12]) zs.add(z);
-  const arr = [...zs].sort((a, b) => a - b);
-  const out: number[] = [];
-  for (const z of arr) if (out.length === 0 || z - out[out.length - 1] > 0.008) out.push(z);
-  return out;
-}
-
-/** Smooth vertex normals across shared positions when faces are within the crease angle. */
-function smoothNormals(b: GeoBuf, creaseDeg: number, from = 0): void {
-  const cosC = Math.cos((creaseDeg * Math.PI) / 180);
-  const n = b.count;
-  // face normal per vertex (vertices of lofts are emitted per quad, so the stored normal is the face normal)
-  const key = (i: number) => `${Math.round(b.pos[i * 3] * 2000)},${Math.round(b.pos[i * 3 + 1] * 2000)},${Math.round(b.pos[i * 3 + 2] * 2000)}`;
-  const groups = new Map<string, number[]>();
-  for (let i = from; i < n; i++) {
-    const k = key(i);
-    let g = groups.get(k);
-    if (!g) groups.set(k, (g = []));
-    g.push(i);
-  }
-  const out = new Float32Array((n - from) * 3);
-  for (const g of groups.values()) {
-    for (const i of g) {
-      const nx = b.nrm[i * 3], ny = b.nrm[i * 3 + 1], nz = b.nrm[i * 3 + 2];
-      let sx = 0, sy = 0, sz = 0;
-      for (const j of g) {
-        const mx = b.nrm[j * 3], my = b.nrm[j * 3 + 1], mz = b.nrm[j * 3 + 2];
-        if (nx * mx + ny * my + nz * mz >= cosC) {
-          sx += mx; sy += my; sz += mz;
-        }
-      }
-      const l = Math.hypot(sx, sy, sz) || 1;
-      out[(i - from) * 3] = sx / l;
-      out[(i - from) * 3 + 1] = sy / l;
-      out[(i - from) * 3 + 2] = sz / l;
-    }
-  }
-  for (let i = from; i < n; i++) {
-    b.nrm[i * 3] = out[(i - from) * 3];
-    b.nrm[i * 3 + 1] = out[(i - from) * 3 + 1];
-    b.nrm[i * 3 + 2] = out[(i - from) * 3 + 2];
-  }
-}
-
-type StripClass = (strip: number, zMid: number, zone: string) => number;
-
-function loft(b: GeoBuf, p: CarProfile, step: number, zOff: number, opts: { arches?: boolean; strip?: StripClass; capF?: (k: number) => number; capR?: (k: number) => number } = {}): void {
-  const c = makeCtx(p);
-  const arches = opts.arches !== false;
-  const zs = stationsFor(p, step, arches);
-  const rings = zs.map((z) => ring(c, z, arches));
-  const glassInfo = (): void => {
-    b.set('aWheel', p.seatTop, p.zFS - p.L / 2 + zOff, p.bus ? -99 : p.zRS - p.L / 2 + zOff, 0);
-  };
-  const strip: StripClass = opts.strip ?? ((k, zm, zone) => {
-    const door = (p.doors ?? []).some(([a, d]) => zm > a && zm < d);
-    if (k <= 1) return PART.under;
-    if (door && k >= 2 && k <= 5) return PART.glass;
-    if (k === 5) return zm > p.sideGlass[0] && zm < p.sideGlass[1] && zone !== 'hood' && zone !== 'deck' ? PART.glass : PART.paint;
-    if (k === 6) return zone === 'ws' ? PART.trim : zone === 'rg' ? PART.paint : PART.paint;
-    if (k === 7) return zone === 'ws' || zone === 'rg' ? PART.glass : PART.paint;
-    return PART.paint;
-  });
-  const lz = (z: number) => z - p.L / 2 + zOff;
-  for (let i = 0; i < zs.length - 1; i++) {
-    const za = zs[i], zb = zs[i + 1];
-    const zm = (za + zb) / 2;
-    const zone = c.zone(zm);
-    const ra = rings[i], rb = rings[i + 1];
-    for (let k = 0; k < 8; k++) {
-      const cls = strip(k, zm, zone);
-      b.set('aPart', cls);
-      if (cls === PART.glass) glassInfo();
-      else b.set('aWheel', 0, 0, 0, 0);
-      b.set('aUv', zm, k);
-      for (const s of [1, -1]) {
-        const A: V3 = [s * ra[k][0], ra[k][1], lz(za)];
-        const B: V3 = [s * ra[k + 1][0], ra[k + 1][1], lz(za)];
-        const C: V3 = [s * rb[k + 1][0], rb[k + 1][1], lz(zb)];
-        const D: V3 = [s * rb[k][0], rb[k][1], lz(zb)];
-        // outward winding: for the right side (s = 1) A,D,C,B
-        if (s > 0) b.quad(A, B, C, D);
-        else b.quad(A, D, C, B);
-      }
-    }
-  }
-  // caps
-  const cap = (r: [number, number][], z: number, front: boolean, cls: (k: number) => number) => {
-    for (let k = 0; k < 8; k++) {
-      const pc = cls(k);
-      b.set('aPart', pc);
-      if (pc === PART.glass) glassInfo();
-      else b.set('aWheel', 0, 0, 0, 0);
-      const L0: V3 = [-r[k][0], r[k][1], lz(z)], R0: V3 = [r[k][0], r[k][1], lz(z)];
-      const L1: V3 = [-r[k + 1][0], r[k + 1][1], lz(z)], R1: V3 = [r[k + 1][0], r[k + 1][1], lz(z)];
-      if (Math.abs(r[k + 1][1] - r[k][1]) < 1e-4 && k > 0 && r[k][0] < 1e-4 && r[k + 1][0] < 1e-4) continue;
-      if (front) b.quad(R0, L0, L1, R1);
-      else b.quad(L0, R0, R1, L1);
-    }
-  };
-  const capF = opts.capF ?? ((k: number) => (k <= 1 ? PART.under : k === 2 ? PART.trim : k === 5 && p.capGlassFront ? PART.glass : PART.paint));
-  const capR = opts.capR ?? ((k: number) => (k <= 1 ? PART.under : k === 2 ? PART.trim : k === 5 && p.capGlassRear ? PART.glass : PART.paint));
-  cap(rings[0], zs[0], true, capF);
-  cap(rings[rings.length - 1], zs[zs.length - 1], false, capR);
-}
 
 // ───────────────────────── details ─────────────────────────
 
@@ -345,26 +82,13 @@ function partBox(b: GeoBuf, part: number, cx: number, cy: number, cz: number, sx
   b.box(cx, cy, cz, sx, sy, sz, skip);
 }
 
-function wheelsFor(b: GeoBuf, p: CarProfile, seg: number, zOff: number, steerFront = true, duals = false): void {
-  const ax = axlesOf(p);
-  ax.forEach((az, i) => {
-    const z = az - p.L / 2 + zOff;
-    const x = p.W / 2 - p.tw / 2 - 0.04;
-    for (const s of [-1, 1]) {
-      wheelLathe(b, s * x, p.R, z, p.R, p.tw, 0.6, seg * 2, s, steerFront && i === 0, seg < 10);
-      if (duals && i > 0) wheelLathe(b, s * (x - p.tw - 0.02), p.R, z, p.R, p.tw, 0.5, seg, s, false, true);
-      b.set('aBody', 0, 0, 0, 0);
-    }
-  });
-}
-
 // ───────────────────────── vehicles ─────────────────────────
 
 function newBuf(): GeoBuf {
   return new GeoBuf(VATTR);
 }
 
-function emergencyKit(b: GeoBuf, p: Pick<CarProfile, 'H' | 'W' | 'L' | 'roofFZ' | 'headY'>, near: boolean): void {
+function emergencyKit(b: GeoBuf, p: { H: number; W: number; L: number; roofFZ: number; headY: number }, near: boolean): void {
   // chequer band on the lower sides and the bonnet front, light bar, side lettering
   const zf = -p.L / 2;
   partBox(b, PART.trim, 0, p.H + 0.03, zf + p.roofFZ + 0.25, p.W * 0.8, 0.05, 0.3, '');
@@ -388,6 +112,7 @@ function emergencyKit(b: GeoBuf, p: Pick<CarProfile, 'H' | 'W' | 'L' | 'roofFZ' 
 function buildBodyVehicle(t: number, lod: number): GeoBuf {
   const s = BODY_SPECS[t];
   if (t === VT.truck) return buildLoftTruck(lod);
+  if (s.bus) return buildLoftBus(t, lod);
   const b = newBuf();
   bodyShell(b, s, { type: t, lod, cut: lod === 0 });
   const seg = lod === 0 ? 22 : lod === 1 ? 10 : 6;
@@ -449,6 +174,22 @@ function buildLoftTruck(lod: number): GeoBuf {
   return b;
 }
 
+/** City bus / articulated sections: lofted body (bays, doors, displays drawn per pixel), wheels, pods, cabin. */
+function buildLoftBus(t: number, lod: number): GeoBuf {
+  const s = BODY_SPECS[t];
+  const b = newBuf();
+  bodyShell(b, s, { type: t, lod, cut: lod === 0 });
+  const seg = lod === 0 ? 22 : lod === 1 ? 10 : 6;
+  const x = s.W / 2 - s.tw / 2 - 0.05;
+  const axles = t === VT.articR ? [s.fo] : [s.fo, s.fo + s.wb];
+  axles.forEach((az, i) => {
+    for (const side of [-1, 1]) wheelLathe(b, side * x, s.R, az - s.L / 2, s.R, s.tw, s.rim, seg, side, i === 0 && t !== VT.articR, lod > 0);
+  });
+  busExterior(b, s, lod, PLATE_UV);
+  if (lod === 0) busCabin(b, s, t);
+  return b;
+}
+
 function taxiSign(b: GeoBuf, s: BodySpec): void {
   const zc = (s.roofFZ + s.roofRZ) / 2 - 0.1;
   const y = topY(s, zc) + 0.01;
@@ -464,72 +205,6 @@ function taxiSign(b: GeoBuf, s: BodySpec): void {
 function buildBodyGlass(t: number): GeoBuf {
   const b = newBuf();
   bodyShell(b, BODY_SPECS[t], { type: t, lod: 0, cut: true, rows: [9, 15] });
-  return b;
-}
-
-function buildBus(prof: CarProfile, near: boolean, section: 'rigid' | 'front' | 'rear'): GeoBuf {
-  const p = prof;
-  const b = newBuf();
-  const strip: StripClass = (k, zm, zone) => {
-    const door = (p.doors ?? []).some(([a, d]) => zm > a && zm < d);
-    if (k <= 1) return PART.under;
-    if (door && k >= 2 && k <= 5) return PART.glass;
-    if (k === 2) return PART.livery2; // dark skirt
-    if (k === 5) return zm > p.sideGlass[0] && zm < p.sideGlass[1] ? PART.glass : PART.paint;
-    if (k === 6) return zone === 'ws' ? PART.trim : PART.paint;
-    void zone;
-    return PART.paint;
-  };
-  loft(b, p, near ? 0.3 : 1.2, 0, {
-    arches: near, strip,
-    capF: (k) => (k <= 1 ? PART.under : k === 2 ? PART.livery2 : k === 5 && p.capGlassFront ? PART.glass : section === 'rear' && k >= 3 ? PART.trim : PART.paint),
-    capR: (k) => (k <= 1 ? PART.under : k <= 3 ? PART.livery2 : k === 5 && p.capGlassRear ? PART.glass : section === 'front' && k >= 3 ? PART.trim : PART.paint),
-  });
-  smoothNormals(b, 40);
-  wheelsFor(b, p, near ? 14 : 8, 0, section !== 'rear');
-  const zf = -p.L / 2, zr = p.L / 2;
-  // lights
-  for (const s of [-1, 1]) {
-    if (section !== 'rear') {
-      partBox(b, PART.head, s * (p.W / 2 - 0.3), p.headY, zf + 0.02, 0.36, 0.14, 0.06, '');
-      partBox(b, PART.ind, s * (p.W / 2 - 0.08), p.headY, zf + 0.03, 0.1, 0.12, 0.06, '');
-    }
-    if (section !== 'front') {
-      partBox(b, PART.tail, s * (p.W / 2 - 0.12), 1.0, zr - 0.02, 0.16, 0.42, 0.06, '');
-      partBox(b, PART.ind, s * (p.W / 2 - 0.12), 0.7, zr - 0.02, 0.16, 0.12, 0.06, '');
-      partBox(b, PART.brake, s * (p.W / 2 - 0.12), 1.32, zr - 0.02, 0.16, 0.1, 0.06, '');
-    }
-  }
-  // roof pods (air conditioning, batteries)
-  partBox(b, PART.livery2, 0, p.H + 0.12, section === 'rear' ? 0 : -1.0, p.W * 0.7, 0.24, 2.4, '');
-  if (section !== 'front') partBox(b, PART.trim, 0, p.H - 0.1, zr - 0.6, p.W * 0.9, 0.3, 1.0, '');
-  if (section === 'rear') {
-    // bellows (front end of the trailer)
-    partBox(b, PART.trim, 0, 1.75, zf - 0.28, p.W - 0.18, 2.6, 0.62, 'pz nz');
-  }
-  if (!near) return b;
-  // display, lettering, plates, mirrors
-  if (section !== 'rear') {
-    b.set('aPart', PART.display).set('aWheel', 0, 0, 0, 0);
-    frontQuad(b, 0, p.nose - 0.17, zf - 0.008, p.W * 0.72, 0.22, DISPLAY_UV);
-    // side display by the front door (right side)
-    sideQuad(b, p.W / 2 + 0.008, 2.55, zf + 2.4, 1.3, 0.16, DISPLAY_UV);
-    b.set('aPart', PART.decal);
-    frontQuad(b, 0, 0.95, zf - 0.012, 0.5, 0.13, decalUV(DECAL.tec));
-    b.set('aPart', PART.plate);
-    frontQuad(b, 0, p.plateFY, zf - 0.01, 0.52, 0.11, PLATE_UV);
-    for (const s of [-1, 1]) {
-      // mirrors on arms ahead of the windscreen
-      partBox(b, PART.trim, s * (p.W / 2 + 0.05), 2.45, zf - 0.2, 0.06, 0.06, 0.45, '');
-      partBox(b, PART.trim, s * (p.W / 2 + 0.08), 2.2, zf - 0.42, 0.1, 0.38, 0.1, '');
-    }
-  }
-  b.set('aPart', PART.decal).set('aWheel', 0, 0, 0, 0);
-  for (const s of [-1, 1]) sideQuad(b, s * (p.W / 2 + 0.014), 0.72, section === 'rear' ? 0.3 : 0.6, 1.4, 0.36, decalUV(DECAL.tec));
-  if (section !== 'front') {
-    b.set('aPart', PART.plate);
-    rearQuad(b, 0, p.plateRY, zr + 0.01, 0.52, 0.11, PLATE_UV);
-  }
   return b;
 }
 
@@ -640,39 +315,11 @@ export function buildVehicleGeometries(): VehicleGeometries {
       continue;
     }
     glass.push(null);
-    let near: GeoBuf, far: GeoBuf | null;
-    switch (t) {
-      case VT.bus:
-        near = buildBus(BUS, true, 'rigid');
-        far = buildBus(BUS, false, 'rigid');
-        length.push(BUS.L);
-        break;
-      case VT.articF:
-        near = buildBus(ARTIC_F, true, 'front');
-        far = buildBus(ARTIC_F, false, 'front');
-        length.push(ARTIC_F.L);
-        break;
-      case VT.articR:
-        near = buildBus(ARTIC_R, true, 'rear');
-        far = buildBus(ARTIC_R, false, 'rear');
-        length.push(ARTIC_R.L);
-        break;
-      case VT.bicycle:
-        near = buildBicycle();
-        far = null;
-        length.push(1.8);
-        break;
-      case VT.scooter:
-        near = buildScooter();
-        far = null;
-        length.push(1.2);
-        break;
-      default:
-        throw new Error(`vehicleGeo: no builder for type ${t}`);
-    }
-    const gn = near.build();
-    const gf = far ? far.build() : gn;
-    geo.push([gn, gf, gf]);
+    // two-wheelers: a single level
+    if (t !== VT.bicycle && t !== VT.scooter) throw new Error(`vehicleGeo: no builder for type ${t}`);
+    const gn = (t === VT.bicycle ? buildBicycle() : buildScooter()).build();
+    length.push(t === VT.bicycle ? 1.8 : 1.2);
+    geo.push([gn, gn, gn]);
   }
   return { geo, glass, length };
 }
@@ -682,9 +329,7 @@ export function wheelInfo(t: number): { R: number; wb: number } {
   if (t === VT.bicycle) return { R: BIKE.R, wb: BIKE.wheelZ * 2 };
   if (t === VT.scooter) return { R: SCOOTER.R, wb: SCOOTER.wheelZ * 2 };
   if (t === VT.truck) return { R: 0.47, wb: 4.55 };
-  if (t === VT.bus) return { R: BUS.R, wb: BUS.wb };
-  if (t === VT.articF) return { R: BUS.R, wb: ARTIC_F.wb };
-  if (t === VT.articR) return { R: BUS.R, wb: 4 };
+  if (t === VT.articR) return { R: BODY_SPECS[t].R, wb: 4 };
   const s = BODY_SPECS[t];
   return { R: s.R, wb: s.wb };
 }

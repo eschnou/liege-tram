@@ -18,6 +18,7 @@
  */
 import { DoubleSide, FrontSide, MeshDepthMaterial, MeshPhysicalMaterial, MeshStandardMaterial, RGBADepthPacking, ShaderChunk, type IUniform, type Texture } from 'three';
 import type { EnvUniforms } from '../../env/index.ts';
+import { DISPLAY_UV } from './atlas.ts';
 import { injectLife, type InstanceData } from './shaderUtil.ts';
 import { PART } from './vehicleGeo.ts';
 
@@ -126,6 +127,8 @@ uniform highp sampler2D uBodyTex;
 #define C_PROJ 13
 #define C_FRIT 14
 #define C_ROOF 15
+#define C_LIV2 16
+#define C_DISP 17
 vec4 bP(int t, int k) { return texelFetch(uBodyTex, ivec2(k, t), 0); }
 /** signed distance inside a rounded rectangle from the distances to its four edges (positive inside) */
 float rrect(float a, float b, float c, float d, float r) {
@@ -143,6 +146,81 @@ float lineAA(float d, float w, float fw) {
   float aa = max(fw, 1e-5);
   return clamp((w - abs(d)) / aa + 0.5, 0.0, 1.0) * min(1.0, 2.5 * w / aa);
 }
+/** Buses: windscreen wrapping the front corners, destination displays, window bays, kerb-side doors, lamp clusters, livery band. */
+int busClass(float zF, float u, float sB, float sT, vec3 lp, int t, int flags, float L, vec4 fw, float fwy, float fwx, out float line, out float lampT) {
+  float ax = abs(lp.x), y = lp.y;
+  vec4 b9 = bP(t, 9), b10 = bP(t, 10), b11 = bP(t, 11), q4 = bP(t, 4), q5 = bP(t, 5), q6 = bP(t, 6), q7 = bP(t, 7);
+  float wsD = b11.z;
+  bool hasF = (flags & 512) == 0, hasR = (flags & 1024) == 0;
+  if ((!hasF && zF < 0.12) || (!hasR && zF > L - 0.12)) return C_BLACK;
+  bool front = hasF && zF < wsD;
+  bool rear = hasR && zF > L - 0.3;
+  // kerb-side doors (right, x > 0): two glazed leaves in black frames, full height
+  if (lp.x > 0.0 && sT < 0.02 && u > 3.5 / 15.0) {
+    for (int k = 0; k < 3; k++) {
+      vec2 d = k == 0 ? b10.xy : k == 1 ? b10.zw : b11.xy;
+      if (zF > d.x && zF < d.y) {
+        float mid = (d.x + d.y) * 0.5;
+        line = lineAA(zF - mid, 0.006, fw.x);
+        if (sB < 0.0) return y < 0.62 ? C_BLACK : C_FRIT;
+        float e = min(min(zF - d.x, d.y - zF), min(abs(zF - mid), -sT));
+        return e > 0.045 ? C_GLASS : C_BLACK;
+      }
+    }
+  }
+  if (sT >= 0.0) {
+    // destination display above the windscreen, side display by the front door, route number at the rear
+    if (front && ax < 0.95 && sT > 0.04 && sT < 0.3) { lampT = 0.5 - lp.x / 1.9; line = (sT - 0.04) / 0.26; return C_DISP; }
+    if (front && ax < 1.08 && sT < 0.36) return C_BLACK;
+    if (lp.x > 0.0 && hasF && zF > 2.0 && zF < 3.4 && sT > 0.05 && sT < 0.22) { lampT = (3.4 - zF) / 1.4; line = (sT - 0.05) / 0.17; return C_DISP; }
+    if (rear && ax < 0.42 && sT > 0.04 && sT < 0.22) { lampT = 0.5 + lp.x / 0.84; line = (sT - 0.04) / 0.18; return C_DISP; }
+    return u > 13.5 / 15.0 ? C_LIV2 : C_PAINT;
+  }
+  if (sB > 0.0) {
+    if (front) {
+      float e = min(min(sB, -sT), wsD - zF);
+      vec2 p = vec2(lp.x, y);
+      float wd = min(segD(p, vec2(-1.0, 1.1), vec2(-0.2, 1.75)), segD(p, vec2(0.05, 1.1), vec2(0.85, 1.75)));
+      if (wd < 0.012) return C_BLACK;
+      return e < 0.05 ? C_FRIT : C_GLASS;
+    }
+    if (rear) return y > 1.8 && ax < 1.05 ? C_FRIT : C_PAINT;
+    float c = zF - b9.x;
+    if (zF < b9.x || zF > b9.w) return C_FRIT;
+    float cell = c - floor(c / b9.y) * b9.y;
+    float d = rrect(cell - b9.z * 0.5, b9.y - b9.z * 0.5 - cell, sB - 0.03, -sT - 0.03, 0.06);
+    return d > 0.0 ? C_GLASS : C_FRIT;
+  }
+  // lower body
+  if (hasF && zF < 0.5) {
+    float hz = q4.w;
+    if (ax > q4.z && y > q4.x && y < q4.y && zF < hz) {
+      float e = min(min(y - q4.x, q4.y - y), ax - q4.z);
+      lampT = (ax - q4.z) * 8.0;
+      if (e < 0.012) return C_BLACK;
+      if (y > q4.y - 0.035) return C_DRL;
+      if (ax > q4.z + 0.3 || zF > hz - 0.08) return C_INDF;
+      if (length(vec2(ax - q4.z - 0.1, y - (q4.x + q4.y) * 0.5 + 0.01)) < 0.055 || length(vec2(ax - q4.z - 0.23, y - (q4.x + q4.y) * 0.5 + 0.01)) < 0.055) return C_PROJ;
+      return C_HEAD;
+    }
+    if (y < q6.w) return C_PLASTIC;
+  }
+  if (rear) {
+    if (ax > q5.z && y > q5.x && y < q5.y && zF > L - q5.w - 0.1) {
+      float e = min(min(y - q5.x, q5.y - y), ax - q5.z);
+      lampT = (y - q5.x) / (q5.y - q5.x);
+      if (e < 0.012) return C_BLACK;
+      if (lampT < 0.2) return C_INDR;
+      if (lampT > 0.45 && lampT < 0.58) return C_REV;
+      return C_TAIL;
+    }
+    if (ax < 0.75 && y > 0.8 && y < 1.45) return C_GRILLE;
+    if (y < 0.62) return C_PLASTIC;
+  }
+  if (u < 3.5 / 15.0) return C_PLASTIC;
+  line = lineAA(y - 0.74, 0.008, fwy);
+  return y < 0.74 ? C_LIV2 : C_PAINT;
+}
 int bodyClass(vec4 vb, vec3 lp, int t, vec4 fw, float fwy, float fwx, bool blackRoof, out float line, out float lampT) {
   line = 0.0; lampT = 0.0;
   float zF = vb.x, u = vb.y, sB = vb.z, sT = vb.w;
@@ -152,6 +230,7 @@ int bodyClass(vec4 vb, vec3 lp, int t, vec4 fw, float fwy, float fwx, bool black
   int flags = int(q7.y + 0.5);
   float gc = q7.w;
   if (u < 2.5 / 15.0) return (zF < 0.3 || zF > L - 0.3) ? C_PLASTIC : C_UNDER;
+  if ((flags & 128) != 0) return busClass(zF, u, sB, sT, lp, t, flags, L, fw, fwy, fwx, line, lampT);
   // ── side windows (between belt and glass top)
   if (sB > 0.0 && sT < 0.0) {
     float hgt = max(sB - sT, 1e-3);
@@ -222,6 +301,7 @@ int bodyClass(vec4 vb, vec3 lp, int t, vec4 fw, float fwy, float fwx, bool black
   bool rearFace = zF > L - 0.45;
   // ── grille, upper slot, lower lip, rear diffuser
   if (frontFace) {
+    if ((flags & 256) != 0 && y < q6.w) return C_PLASTIC;
     if (ax < q4.z && y > q4.x + 0.012 && y < q4.y - 0.028 && zF < 0.3) { lampT = 1.0; return C_GRILLE; }
     float gw = q6.z - (q6.y - y) * 0.35;
     if (y > q6.x && y < q6.y && ax < gw) {
@@ -258,6 +338,7 @@ uniform float uWetness;
 uniform float uSnowCover;
 uniform vec3 uSkyLight;
 uniform float uHeadI;
+uniform float uStreetLights;
 flat varying vec4 vD0;
 flat varying vec4 vD2;
 flat varying vec4 vD3;
@@ -271,6 +352,9 @@ varying vec2 vAUv;
 varying vec4 vBody;
 flat varying vec3 vInt;
 ${BODY_GLSL}
+const vec4 DISP_UV = vec4(${DISPLAY_UV.join(', ')});
+// red lamp emission pre-compensated for the cross-talk of three's ACES input matrix (red -> green): stays red when bright
+const vec3 RED_E = vec3(1.0, -0.083, -0.02);
 float lifeHash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 float sphereHit(vec3 ro, vec3 rd, vec3 c, float r) {
   vec3 oc = ro - c; float b = dot(oc, rd); float h = b * b - (dot(oc, oc) - r * r);
@@ -336,6 +420,11 @@ vec3 col = vD0.rgb;
 float upN = dot(normalize(vNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
 float snow = 0.0;
 float wetR = mix(1.0, 0.45, uWetness);
+// lamps stay legible when they shrink to a few pixels (distance-compensated, no effect within 8 m)
+float lampBoost = 1.0 + 1.6 * smoothstep(8.0, 28.0, length(vViewPosition));
+// buses light their saloon from dusk
+bool busI = (int(bP(int(vType + 0.5), 7).y + 0.5) & 128) != 0;
+float saloonLit = busI ? uStreetLights : 0.0;
 if (part == P_BODY) {
   float line, lampT;
   int c = bodyClass(vBody, vLocal, int(vType + 0.5), fwB, fwY, fwX, vD2.y < 2.5, line, lampT);
@@ -344,8 +433,17 @@ if (part == P_BODY) {
     // cabin side of the shell: headliner, door cards, floor
     col = vBody.y > 0.72 ? vec3(0.07, 0.068, 0.064) : vec3(0.022);
     lifeR = 0.9; lifeAO = 0.3; lifeAOd = 0.35;
-  } else if (c == C_PAINT || c == C_ROOF) {
-    col = c == C_ROOF ? vec3(0.006) : vD0.rgb;
+    if (busI) {
+      col = vBody.y > 0.72 ? vec3(0.3, 0.29, 0.28) : vec3(0.06, 0.065, 0.075);
+      lifeE = col * saloonLit * (vBody.y > 0.8 ? 3.0 : 0.35);
+    }
+  } else if (c == C_DISP) {
+    vec2 uv = vec2(mix(DISP_UV.x, DISP_UV.z, clamp(lampT, 0.0, 1.0)), mix(DISP_UV.y, DISP_UV.w, clamp(line, 0.0, 1.0)));
+    uv += vec2(floor(mod(vD2.y, 8.0) / 4.0) * 0.5, -mod(mod(vD2.y, 8.0), 4.0) * 0.0625);
+    col = vec3(0.012); lifeR = 0.1; lifeCC = 1.0;
+    lifeE = texture(uAtlas, uv).rgb * 3.0;
+  } else if (c == C_PAINT || c == C_ROOF || c == C_LIV2) {
+    col = c == C_ROOF ? vec3(0.006) : c == C_LIV2 ? vD3.rgb : vD0.rgb;
     lifeM = c == C_ROOF ? 0.0 : vD2.w * 0.75;
     lifeR = mix(0.42, 0.3, vD2.w) * wetR;
     lifeCC = 1.0; lifeCCR = mix(0.06, 0.025, uWetness);
@@ -400,16 +498,16 @@ if (part == P_BODY) {
     if (c == C_TAIL) {
       float guide = 0.6 + 0.4 * smoothstep(0.35, 0.5, abs(fract(lampT * 3.0) - 0.5));
       col = vec3(0.14, 0.004, 0.004) * guide; lifeR = 0.08;
-      lifeE = vec3(1.0, 0.012, 0.006) * ((hl ? 3.0 : 0.0) + (brk && !stopped ? 8.0 : 0.0)) * guide;
+      lifeE = RED_E * ((hl ? 3.0 : 0.0) + (brk && !stopped ? 8.0 : 0.0)) * guide * lampBoost;
     } else if (c == C_INDR) {
       col = vec3(0.2, 0.04, 0.01); lifeR = 0.08;
-      lifeE = indOn ? vec3(1.0, 0.4, 0.02) * 9.0 : vec3(1.0, 0.012, 0.006) * (hl ? 1.2 : 0.0);
+      lifeE = (indOn ? vec3(1.0, 0.4, 0.02) * 9.0 : RED_E * (hl ? 1.2 : 0.0)) * lampBoost;
     } else if (c == C_REV) {
       col = vec3(0.4); lifeR = 0.08;
       lifeE = vec3(1.0) * (rev ? 8.0 : 0.0);
     } else {
       col = vec3(0.06, 0.003, 0.003); lifeR = 0.1;
-      lifeE = vec3(1.0, 0.012, 0.006) * (brk && !stopped ? 6.0 : 0.0);
+      lifeE = RED_E * (brk && !stopped ? 6.0 : 0.0) * lampBoost;
     }
   }
 } else if (part == P_GLASS) {
@@ -425,7 +523,8 @@ if (part == P_BODY) {
 } else if (part == P_TRIM) {
   col = vec3(0.022); lifeR = 0.45;
 } else if (part == P_CHROME) {
-  col = vec3(0.72); lifeR = 0.2; lifeM = 1.0;
+  col = busI ? vec3(0.75, 0.6, 0.08) : vec3(0.72); lifeR = 0.2; lifeM = busI ? 0.3 : 1.0;
+  lifeE = col * saloonLit * 1.5;
 } else if (part == P_TYRE) {
   // tread darker and rougher than the sidewall
   float tread = smoothstep(0.96, 0.99, length(vWheel));
@@ -462,8 +561,8 @@ if (part == P_BODY) {
   lifeE = vec3(1.0, 0.94, 0.84) * on * uHeadI;
 } else if (part == P_TAIL) {
   col = vec3(0.22, 0.01, 0.01); lifeR = 0.15;
-  float on = (hl ? 5.0 : 0.0) + (brk && !stopped ? 16.0 : 0.0);
-  lifeE = vec3(1.0, 0.04, 0.02) * on;
+  float on = (hl ? 3.0 : 0.0) + (brk && !stopped ? 8.0 : 0.0);
+  lifeE = RED_E * on * lampBoost;
 } else if (part == P_BRAKE) {
   col = vec3(0.18, 0.01, 0.01); lifeR = 0.15;
   lifeE = vec3(1.0, 0.04, 0.02) * (brk && !stopped ? 13.0 : 0.0);
@@ -508,9 +607,11 @@ if (part == P_BODY) {
   col = mix(a, b, c); lifeR = 0.3;
   lifeE = col * 0.15 * float(hl);
 } else if (part == P_SEAT) {
-  col = vec3(0.03); lifeR = 0.92; lifeAO = 0.4; lifeAOd = 0.5;
+  col = busI ? vec3(0.05, 0.06, 0.1) : vec3(0.03); lifeR = 0.92; lifeAO = 0.4; lifeAOd = 0.5;
+  lifeE = col * saloonLit * 3.0;
 } else if (part == P_CABIN) {
-  col = vec3(0.02); lifeR = 0.7; lifeAO = 0.35; lifeAOd = 0.45;
+  col = busI ? vec3(0.06) : vec3(0.02); lifeR = 0.7; lifeAO = 0.35; lifeAOd = 0.45;
+  lifeE = col * saloonLit * 3.0;
 } else if (part == P_MIRROR) {
   col = vec3(0.03); lifeR = 0.02; lifeM = 1.0;
 } else {
@@ -561,6 +662,7 @@ export function createVehicleMaterial(o: VehicleMaterialOpts): MeshStandardMater
     uSnowCover: o.env.uSnowCover,
     uSkyLight: o.env.uAmbient,
     uHeadI: { value: 26 },
+    uStreetLights: o.env.uStreetLights,
   };
   m.onBeforeCompile = (shader) => {
     injectLife(shader, { uniforms, vertPars: VERT_PARS, vertMain: VERT_MAIN, fragPars: FRAG_PARS, fragMain: FRAG_MAIN });
@@ -574,7 +676,7 @@ export function createVehicleMaterial(o: VehicleMaterialOpts): MeshStandardMater
     );
     shader.fragmentShader = fs;
   };
-  m.customProgramCacheKey = () => `life-vehicle-3-${o.quest ? 'q' : 'p'}`;
+  m.customProgramCacheKey = () => `life-vehicle-4-${o.quest ? 'q' : 'p'}`;
   return m;
 }
 
@@ -588,10 +690,12 @@ float line, lampT;
 int c = bodyClass(vBody, vLocal, bt, fwB, fwY, fwX, false, line, lampT);
 if (c != C_GLASS) discard;
 vec4 g0 = bP(bt, 0), g3 = bP(bt, 3), g7 = bP(bt, 7);
-bool screen = vBody.w > 0.0 && vBody.x < g3.x + 0.1;
-bool behindB = vBody.x > max(g0.z, g0.x + 0.9) + 0.05;
-bool privacy = (int(g7.y + 0.5) & 64) != 0;
-float a = screen ? 0.3 : 0.48;
+int gFlags = int(g7.y + 0.5);
+bool gBus = (gFlags & 128) != 0;
+bool screen = gBus ? vBody.x < bP(bt, 11).z : vBody.w > 0.0 && vBody.x < g3.x + 0.1;
+bool behindB = !gBus && vBody.x > max(g0.z, g0.x + 0.9) + 0.05;
+bool privacy = (gFlags & 64) != 0;
+float a = screen ? 0.3 : gBus ? 0.56 : 0.48;
 if (behindB && privacy) a = 0.88;
 a = mix(a, min(1.0, a + 0.25), uWetness);
 float fres = pow(1.0 - clamp(abs(dot(normalize(vNormal), normalize(vViewPosition))), 0.0, 1.0), 4.0);
@@ -612,11 +716,12 @@ export function createVehicleGlassMaterial(o: VehicleMaterialOpts): MeshStandard
     uSnowCover: o.env.uSnowCover,
     uSkyLight: o.env.uAmbient,
     uHeadI: { value: 26 },
+    uStreetLights: o.env.uStreetLights,
   };
   m.onBeforeCompile = (shader) => {
     injectLife(shader, { uniforms, vertPars: VERT_PARS, vertMain: VERT_MAIN, fragPars: FRAG_PARS, fragMain: GLASS_MAIN });
   };
-  m.customProgramCacheKey = () => 'life-vehicle-glass-1';
+  m.customProgramCacheKey = () => 'life-vehicle-glass-2';
   return m;
 }
 

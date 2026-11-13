@@ -62,6 +62,14 @@ export interface BodySpec {
   plateF: number; plateR: number;
   /** overall vehicle length when the body is only its front part (truck cab); default L */
   vehL?: number;
+  /** height over which the face recession above the bumper builds up (default 0.4) and depth of the warp zone (0.55) */
+  noseH?: number; warpZ?: number;
+  /** glass top below the roof (default 0.075), glass inset from the body side (0.075), station spacing factor (1) */
+  drop?: number; inset?: number; stepK?: number;
+  /** driver hip x (default -0.37, left-hand drive); seatY < 0: no driver */
+  driverX?: number;
+  /** buses: window bays from z0 with a period and pillar width up to z1, kerb-side doors, windscreen depth */
+  bus?: { z0: number; period: number; pillar: number; z1: number; doors: [number, number][]; wsD: number };
 }
 
 /** local z of the body's front bumper (forward = -Z, vehicle centred on its footprint) */
@@ -69,10 +77,10 @@ export function frontZ(s: BodySpec): number {
   return -(s.vehL ?? s.L) / 2;
 }
 
-export const FLAG = { cladding: 1, van: 2, boot: 4, blackRoof: 8, rails: 16, sliding: 32, privacy: 64 } as const;
+export const FLAG = { cladding: 1, van: 2, boot: 4, blackRoof: 8, rails: 16, sliding: 32, privacy: 64, bus: 128, blackBumper: 256, noFront: 512, noRear: 1024 } as const;
 
 /** Body types that use this generator (indices of VT in vehicleGeo.ts). */
-export const BODY_TYPES = { city: 0, hatch: 1, saloon: 2, estate: 3, suv: 4, mpv: 5, van: 6, taxi: 7, truck: 8, ambulance: 14, cityVan: 15 } as const;
+export const BODY_TYPES = { city: 0, hatch: 1, saloon: 2, estate: 3, suv: 4, mpv: 5, van: 6, taxi: 7, truck: 8, bus: 9, articF: 10, articR: 11, ambulance: 14, cityVan: 15 } as const;
 
 const D = Math.PI / 180;
 
@@ -154,28 +162,53 @@ const AMBULANCE: BodySpec = {
 /** Cab-over light truck: the shell is the cab only (the cargo box, chassis and rear axle are added in vehicleGeo.ts). */
 export const TRUCK_CAB: BodySpec = {
   L: 2.1, W: 2.3, H: 2.85, wb: 9, fo: 1.15, R: 0.47, tw: 0.24, rim: 0.6, gc: 0.42, vehL: 7.6,
-  top: [[0, 1.3], [0.04, 1.38], [0.1, 1.42], [0.36, 2.66], [0.62, 2.82], [1.8, 2.85], [2.05, 2.8], [2.08, 2.7], [2.1, 2.6]],
-  cowlZ: 0.1, roofFZ: 0.36, roofRZ: 2.05, rgZ: 2.08, beltF: 1.42, beltR: 1.45, tumble: 3 * D, rF: 0.22, rR: 0.06, noseK: 0.04, tailK: 0,
-  bumpY: 0.6, sill: 0.66,
-  zA: 0.2, zB0: -1, zB1: -1, zC0: 1.62, zC1: 1.62, zD0: -1, zD1: -1, doors: [0.42, 1.66, 9],
-  head: [0.62, 0.74, 0.62, 0.12], tail: [0, 0, 9, 0], grille: [0.82, 1.24, 0.72], bumperTopF: 0.78, bumperTopR: 0, tgX: 0,
-  flags: FLAG.van, seatY: 1.42, zFS: 0.98, zRS: -1, plateF: 0.5, plateR: -5,
+  top: [[0, 1.42], [0.05, 1.52], [0.14, 1.58], [0.42, 2.64], [0.66, 2.82], [1.8, 2.85], [2.05, 2.8], [2.08, 2.7], [2.1, 2.6]],
+  cowlZ: 0.14, roofFZ: 0.42, roofRZ: 2.05, rgZ: 2.08, beltF: 1.5, beltR: 1.5, tumble: 3 * D, rF: 0.34, rR: 0.06, noseK: 0.17, tailK: 0,
+  noseH: 1.1, warpZ: 0.8, bumpY: 0.52, sill: 0.66,
+  zA: 0.26, zB0: -1, zB1: -1, zC0: 1.62, zC1: 1.62, zD0: -1, zD1: -1, doors: [0.5, 1.66, 9],
+  head: [0.7, 0.92, 0.6, 0.3], tail: [0, 0, 9, 0], grille: [0.74, 1.34, 0.58], bumperTopF: 0.64, bumperTopR: 0, tgX: 0,
+  flags: FLAG.van | FLAG.blackBumper, seatY: 1.42, zFS: 0.98, zRS: -1, plateF: 0.5, plateR: -5,
+};
+
+/** TEC-like low-floor city bus (12 m) and the two sections of the articulated bus (18 m). */
+const BUS12: BodySpec = {
+  L: 12, W: 2.55, H: 3.0, wb: 5.9, fo: 2.7, R: 0.5, tw: 0.3, rim: 0.58, gc: 0.3,
+  top: [[0, 2.62], [0.04, 2.8], [0.2, 2.95], [0.8, 3.0], [11.4, 3.0], [11.85, 2.96], [11.96, 2.86], [12, 2.7]],
+  cowlZ: -1, roofFZ: -1, roofRZ: 99, rgZ: 99, beltF: 1.02, beltR: 1.06, tumble: 2 * D, rF: 0.34, rR: 0.26, noseK: 0.26, tailK: 0.04,
+  noseH: 2.3, warpZ: 1.0, drop: 0.44, inset: 0.03, stepK: 2.2, bumpY: 0.5, sill: 0.4,
+  zA: 0.5, zB0: -1, zB1: -1, zC0: 11.5, zC1: 11.5, zD0: -1, zD1: -1, doors: [9, 9, 9],
+  head: [0.6, 0.84, 0.74, 0.3], tail: [0.55, 1.55, 1.0, 0.1], grille: [0, 0, 0], bumperTopF: 0.56, bumperTopR: 0.6, tgX: 0,
+  flags: FLAG.bus, seatY: 1.02, zFS: 1.15, zRS: -1, plateF: 0.4, plateR: 0.62, driverX: -0.78,
+  bus: { z0: 0.5, period: 1.36, pillar: 0.1, z1: 11.55, doors: [[0.45, 1.65], [4.9, 6.1], [9.5, 10.42]], wsD: 0.42 },
+};
+const ARTIC_F: BodySpec = {
+  ...BUS12, L: 11.1, wb: 5.8, rR: 0.04, tailK: 0,
+  top: [[0, 2.62], [0.04, 2.8], [0.2, 2.95], [0.8, 3.0], [11.1, 3.0]],
+  tail: [0, 0, 9, 0], bumperTopR: 0, flags: FLAG.bus | FLAG.noRear, plateR: -5,
+  bus: { ...BUS12.bus!, z1: 10.95, doors: [[0.45, 1.65], [4.45, 5.65], [9.25, 10.45]] },
+};
+const ARTIC_R: BodySpec = {
+  ...BUS12, L: 6.9, wb: 30, fo: 4.75, rF: 0.04, noseK: 0, tailK: 0.04,
+  top: [[0, 3.0], [6.3, 3.0], [6.75, 2.96], [6.86, 2.86], [6.9, 2.7]],
+  head: [0, 0, 9, 0], flags: FLAG.bus | FLAG.noFront, seatY: -1, zFS: -1,
+  bus: { ...BUS12.bus!, z0: 0.15, z1: 6.45, doors: [[0.6, 1.8]] },
 };
 
 export const BODY_SPECS: Record<number, BodySpec> = {
   [BODY_TYPES.city]: CITY, [BODY_TYPES.hatch]: HATCH, [BODY_TYPES.saloon]: SALOON, [BODY_TYPES.estate]: ESTATE,
   [BODY_TYPES.suv]: SUV, [BODY_TYPES.mpv]: MPV, [BODY_TYPES.van]: VAN, [BODY_TYPES.taxi]: SALOON,
   [BODY_TYPES.ambulance]: AMBULANCE, [BODY_TYPES.cityVan]: CITYVAN, [BODY_TYPES.truck]: TRUCK_CAB,
+  [BODY_TYPES.bus]: BUS12, [BODY_TYPES.articF]: ARTIC_F, [BODY_TYPES.articR]: ARTIC_R,
 };
 
 // ───────────────────────── per-type parameters for the shader ─────────────────────────
 
-export const BODY_TEXELS = 9;
+export const BODY_TEXELS = 12;
 /**
  * Rows = body type, BODY_TEXELS RGBA texels:
  *   0 zA zB0 zB1 zC0 | 1 zC1 zD0 zD1 aPillarW | 2 doorF doorM doorR cowlZ | 3 roofFZ roofRZ rgZ L
  *   4 head y0 y1 xIn wrap | 5 tail y0 y1 xIn wrap | 6 grille y0 y1 halfW bumperTopF | 7 bumperTopR flags tgX gc
- *   8 fo wb archCentreY archR
+ *   8 fo wb archCentreY archR | 9 bus bays z0 period pillar z1 | 10 doors 1, 2 (z0 z1) | 11 door 3 (z0 z1), windscreen depth, glass top drop
  */
 export function bodyParamTexture(types: number): DataTexture {
   const d = new Float32Array(BODY_TEXELS * types * 4);
@@ -187,6 +220,10 @@ export function bodyParamTexture(types: number): DataTexture {
       [s.zA, s.zB0, s.zB1, s.zC0], [s.zC1, s.zD0, s.zD1, 0.085], [s.doors[0], s.doors[1], s.doors[2], s.cowlZ], [s.roofFZ, s.roofRZ, s.rgZ, s.L],
       s.head, s.tail, [s.grille[0], s.grille[1], s.grille[2], s.bumperTopF], [s.bumperTopR, s.flags, s.tgX, s.gc], [s.fo, s.wb, a.yc, a.Ra],
     ];
+    if (s.bus) {
+      const d = s.bus.doors, dz = (k: number, i: number) => (d[k] ? d[k][i] : -9);
+      rows.push([s.bus.z0, s.bus.period, s.bus.pillar, s.bus.z1], [dz(0, 0), dz(0, 1), dz(1, 0), dz(1, 1)], [dz(2, 0), dz(2, 1), s.bus.wsD, s.drop ?? 0.075]);
+    }
     rows.forEach((r, i) => d.set(r, (t * BODY_TEXELS + i) * 4));
   }
   const tex = new DataTexture(d, BODY_TEXELS, types, RGBAFormat, FloatType);
@@ -242,9 +279,10 @@ function planHW(s: BodySpec, z: number, rf: number, rr: number): number {
 /** Recession of the nose / tail face at height y (positive = towards the car centre). */
 function faceWarp(s: BodySpec, y: number, z: number): number {
   let dz = 0;
-  if (z < 0.55) {
-    const w = (1 - z / 0.55) ** 2;
-    const f = y > s.bumpY ? s.noseK * Math.min(1, (y - s.bumpY) / 0.4) ** 1.5 : 0.11 * ((s.bumpY - y) / Math.max(0.05, s.bumpY - s.gc)) ** 2;
+  const wz = s.warpZ ?? 0.55;
+  if (z < wz) {
+    const w = (1 - z / wz) ** 2;
+    const f = y > s.bumpY ? s.noseK * Math.min(1, (y - s.bumpY) / (s.noseH ?? 0.4)) ** 1.5 : 0.11 * ((s.bumpY - y) / Math.max(0.05, s.bumpY - s.gc)) ** 2;
     dz += f * w;
   }
   if (z > s.L - 0.45) {
@@ -276,7 +314,8 @@ function ringAt(s: BodySpec, z: number, arches: boolean, o: Ring): void {
   const top = topAt(s, z);
   const belt = lerp(s.beltF, s.beltR, clamp01(z / s.L));
   const yb = Math.min(belt, top - 0.015);
-  const yt = Math.max(yb, top - 0.075);
+  const yt = Math.max(yb, top - (s.drop ?? 0.075));
+  const bus = !!s.bus;
   const gh = yt - yb;
   const g = clamp01(gh / 0.2);
   // arches
@@ -301,15 +340,15 @@ function ringAt(s: BodySpec, z: number, arches: boolean, o: Ring): void {
   X[0] = 0; Y[0] = s.gc;
   X[1] = Math.max(0.05, hwL - 0.34); Y[1] = s.gc;
   X[2] = Math.max(0.06, hwL - 0.3); Y[2] = af ? ys - 0.035 : s.gc + 0.004;
-  X[3] = hwL - (af ? 0.024 : 0.095); Y[3] = ys;
-  X[4] = hwL - (af ? 0.008 : 0.04); Y[4] = ys + 0.055;
+  X[3] = hwL - (af ? 0.024 : bus ? 0.04 : 0.095); Y[3] = ys;
+  X[4] = hwL - (af ? 0.008 : bus ? 0.012 : 0.04); Y[4] = ys + 0.055;
   const yl = ys + 0.055, span = Math.max(0.02, yb - 0.03 - yl);
   X[5] = hwL - 0.002; Y[5] = yl + span * 0.45;
   X[6] = hwL - 0.012; Y[6] = yl + span * 0.82;
-  X[7] = hwL - 0.026; Y[7] = yb - 0.03;
-  X[8] = hwL - 0.055; Y[8] = yb;
+  X[7] = hwL - (bus ? 0.008 : 0.026); Y[7] = yb - 0.03;
+  X[8] = hwL - (bus ? 0.018 : 0.055); Y[8] = yb;
   const tn = Math.tan(s.tumble);
-  const hg0 = Math.min(hwL, hwH + 0.02) - 0.075;
+  const hg0 = Math.min(hwL, hwH + 0.02) - (s.inset ?? 0.075);
   X[9] = hg0; Y[9] = yb + 0.012 * g;
   X[10] = hg0 - tn * gh * 0.5 + 0.004 * g; Y[10] = yb + gh * 0.5;
   X[11] = hg0 - tn * gh; Y[11] = yt;
@@ -317,11 +356,17 @@ function ringAt(s: BodySpec, z: number, arches: boolean, o: Ring): void {
   X[13] = lerp(Math.min(hg0, hwH - 0.13), X[11] - 0.075, g); Y[13] = Math.min(top - 0.004, lerp(yb + (top - yb) * 0.62, yt + 0.056, g));
   X[14] = X[13] * 0.52; Y[14] = top - 0.006;
   X[15] = 0; Y[15] = top + 0.004;
+  if (bus) {
+    // tall roof band above the windows (displays, livery), tight roof-edge radius
+    X[12] = X[11] - 0.008; Y[12] = yt + (top - yt) * 0.62;
+    X[13] = X[11] - 0.12; Y[13] = top - 0.03;
+    X[14] = X[13] * 0.55; Y[14] = top - 0.002;
+  }
   for (let j = 1; j < NJ; j++) if (Y[j] < Y[j - 1] && j >= 3 && j <= 12) Y[j] = Y[j - 1];
 }
 
 function stationsFor(s: BodySpec, lod: number): number[] {
-  const step = lod === 0 ? 0.12 : lod === 1 ? 0.45 : 1.1;
+  const step = (lod === 0 ? 0.12 : lod === 1 ? 0.45 : 1.1) * (s.stepK ?? 1);
   const zs: number[] = [];
   for (let z = 0; z <= s.L + 1e-6; z += step) zs.push(z);
   zs.push(s.L);
@@ -395,7 +440,7 @@ export function bodyShell(b: GeoBuf, s: BodySpec, o: ShellOpts): void {
   }
   const partV = BPART.body + 32 * o.type + (o.cut ? 1024 : 0);
   const zf0 = frontZ(s);
-  const zFS = s.zFS + zf0, zRS = s.zRS > 0 ? s.zRS + zf0 : zFS - 0.01;
+  const zFS = s.zFS + zf0, zRS = s.bus ? -99 : s.zRS > 0 ? s.zRS + zf0 : zFS - 0.01;
   const [r0, r1] = o.rows ?? [0, NJ - 1];
   const nrm = new Float64Array(nc * NJ * 3);
   const sel = ROWS[Math.min(2, o.lod)];
@@ -686,4 +731,130 @@ export function exterior(b: GeoBuf, s: BodySpec, lod: number, plateUV: [number, 
     b.tube([{ c: [0, -0.03, -0.09], rx: 0.02, rz: 0.02 }, { c: [0, 0.02, 0.0], rx: 0.016, rz: 0.03 }, { c: [0, -0.02, 0.05], rx: 0.01, rz: 0.01 }], 6, true, true);
     b.transform(null);
   }
+}
+
+// ───────────────────────── buses ─────────────────────────
+
+/** Seat surfaces of a bus section (local coordinates, facing forward): passengers are seated here by the crowd. */
+export function busSeats(s: BodySpec): V3[] {
+  const out: V3[] = [];
+  if (!s.bus) return out;
+  const zf = frontZ(s);
+  const doors = s.bus.doors;
+  const free = (z0: number, z1: number) => doors.every(([a, b]) => z1 < a - 0.1 || z0 > b + 0.1);
+  const A = archOf(s);
+  for (let z = s.bus.z0 + 1.6; z < s.L - 0.9; z += 0.78) {
+    if (!free(z - 0.35, z + 0.35)) continue;
+    // podium seats over the wheel arches and in the rear are higher
+    const high = A.axles.some((az) => Math.abs(z - az) < A.Ra + 0.3) || z > s.L - 3.2;
+    const y = high ? 1.0 : 0.82;
+    for (const x of [-1.0, -0.56, 0.56, 1.0]) {
+      // kerb side (right): single seats next to the doors area
+      if (x > 0 && x < 0.8 && z < s.bus.z0 + 5) continue;
+      out.push([x, y, zf + z]);
+    }
+  }
+  return out;
+}
+
+/** Low floor, seat rows, stanchions and rails, driver's cab (near level). Interior parts carry the body type. */
+export function busCabin(b: GeoBuf, s: BodySpec, type: number): void {
+  const zf = frontZ(s);
+  const hw = s.W / 2 - 0.08;
+  const T = 32 * type;
+  b.set('aWheel', 0, 0, 0, 0).set('aUv', 0, 0).set('aBody', -1, 0, 0, 0);
+  // floor
+  b.set('aPart', BPART.cabin + T);
+  boxR(b, 0, 0.36, zf + s.L / 2, hw * 2, 0.04, s.L - 0.2);
+  // seats (cushion + back + podium)
+  b.set('aPart', BPART.seat + T);
+  for (const [x, y, z] of busSeats(s)) {
+    boxR(b, x, y - 0.05, z - 0.05, 0.42, 0.1, 0.42);
+    boxR(b, x, y + 0.3, z + 0.2, 0.42, 0.62, 0.07, -0.12);
+    if (y > 0.9) {
+      b.set('aPart', BPART.cabin + T);
+      boxR(b, x, (y + 0.36) / 2, z, 0.44, y - 0.4, 0.5);
+      b.set('aPart', BPART.seat + T);
+    }
+  }
+  // stanchions and ceiling rails
+  b.set('aPart', BPART.chrome + T);
+  const yc = s.H - 0.32;
+  for (let z = (s.bus?.z0 ?? 0) + 1.9; z < s.L - 1; z += 1.56)
+    for (const x of [-0.36, 0.36]) b.tube([{ c: [x, 0.36, zf + z], rx: 0.018, rz: 0.018 }, { c: [x, yc, zf + z], rx: 0.018, rz: 0.018 }], 6, false, false);
+  for (const x of [-0.36, 0.36]) b.tube([{ c: [x, yc, zf + 1.2], rx: 0.016, rz: 0.016 }, { c: [x, yc, zf + s.L - 0.6], rx: 0.016, rz: 0.016 }], 5, false, false);
+  if (s.seatY < 0) return;
+  // driver's cab: dashboard, wheel, seat, partition
+  b.set('aPart', BPART.cabin + T);
+  boxR(b, 0, 0.98, zf + 0.42, hw * 2 - 0.1, 0.36, 0.45);
+  const dx = s.driverX ?? -0.78;
+  boxR(b, dx + 0.38, 1.0, zf + s.zFS + 0.45, 0.04, 1.3, 0.9);
+  boxR(b, dx, 1.05, zf + s.zFS + 0.55, 0.9, 1.3, 0.04);
+  b.set('aPart', BPART.seat + T);
+  boxR(b, dx, s.seatY - 0.06, zf + s.zFS - 0.1, 0.5, 0.12, 0.5);
+  boxR(b, dx, s.seatY + 0.33, zf + s.zFS + 0.2, 0.5, 0.7, 0.12, -0.18);
+  b.set('aPart', BPART.trim + T);
+  const wc: V3 = [dx, s.seatY + 0.22, zf + s.zFS - 0.5];
+  const rings: { c: V3; rx: number; rz: number }[] = [];
+  for (let k = 0; k <= 18; k++) {
+    const t = (k / 18) * Math.PI * 2;
+    rings.push({ c: [wc[0] + Math.cos(t) * 0.25, wc[1] + Math.sin(t) * 0.25 * 0.5, wc[2] + Math.sin(t) * 0.25 * 0.86], rx: 0.018, rz: 0.018 });
+  }
+  b.tube(rings, 6, false, false);
+}
+
+/** Mirrors on arms, roof pods, plates, bellows (rear section). */
+export function busExterior(b: GeoBuf, s: BodySpec, lod: number, plateUV: [number, number, number, number]): void {
+  b.set('aWheel', 0, 0, 0, 0).set('aUv', 0, 0).set('aBody', -1, 0, 0, 0);
+  const zf = frontZ(s);
+  const front = (s.flags & FLAG.noFront) === 0;
+  // roof pods (air conditioning, batteries): secondary colour
+  b.set('aPart', 16);
+  if (front) {
+    boxR(b, 0, s.H + 0.13, zf + 3.2, s.W * 0.66, 0.26, 2.6);
+    if (lod < 2) boxR(b, 0, s.H + 0.09, zf + 3.2, s.W * 0.72, 0.16, 2.75);
+  } else boxR(b, 0, s.H + 0.11, zf + s.L - 1.4, s.W * 0.6, 0.22, 1.6);
+  if (front) {
+    // mirrors on arms ahead of the windscreen
+    b.set('aPart', BPART.trim);
+    for (const sd of [-1, 1]) {
+      const x = sd * (s.W / 2 + 0.06);
+      b.tube([{ c: [sd * (s.W / 2 - 0.05), 2.55, zf + 0.25], rx: 0.025, rz: 0.025 }, { c: [x, 2.62, zf - 0.12], rx: 0.025, rz: 0.025 }, { c: [x + sd * 0.06, 2.45, zf - 0.32], rx: 0.025, rz: 0.025 }], 6, true, true);
+      boxR(b, x + sd * 0.06, 2.2, zf - 0.36, 0.2, 0.42, 0.1);
+      if (lod === 0) {
+        b.set('aPart', BPART.mirror);
+        boxR(b, x + sd * 0.06, 2.2, zf - 0.31, 0.17, 0.38, 0.005);
+        b.set('aPart', BPART.trim);
+      }
+    }
+  } else {
+    // bellows: ribbed rubber between the sections (in front of the rear section)
+    b.set('aPart', BPART.trim);
+    const n = lod === 0 ? 9 : 3;
+    for (let k = 0; k < n; k++) {
+      const z = zf - 0.05 - (k + 0.5) * (0.62 / n);
+      const big = k % 2 === 0;
+      boxR(b, 0, 1.72, z, s.W - (big ? 0.12 : 0.2), 2.6 - (big ? 0 : 0.08), 0.62 / n);
+    }
+  }
+  if (lod === 2) return;
+  b.set('aPart', BPART.plate);
+  const plate = (yc: number, rear: boolean) => {
+    const y0 = yc - 0.055, y1 = yc + 0.055;
+    const z0 = faceZ(s, y0, rear) + (rear ? 0.012 : -0.012), z1 = faceZ(s, y1, rear) + (rear ? 0.012 : -0.012);
+    const w = 0.26;
+    const [u0, v0, u1, v1] = plateUV;
+    const n: V3 = rear ? [0, 0, 1] : [0, 0, -1];
+    const base = b.count;
+    const xs = rear ? [-w, w] : [w, -w];
+    b.set('aUv', u0, v0); b.vert(xs[0], y0, z0, ...n);
+    b.set('aUv', u1, v0); b.vert(xs[1], y0, z0, ...n);
+    b.set('aUv', u1, v1); b.vert(xs[1], y1, z1, ...n);
+    b.set('aUv', u0, v1); b.vert(xs[0], y1, z1, ...n);
+    b.tri(base, base + 1, base + 2);
+    b.tri(base, base + 2, base + 3);
+    b.set('aUv', 0, 0);
+  };
+  if (front) plate(s.plateF, false);
+  if (s.plateR > 0) plate(s.plateR, true);
 }
