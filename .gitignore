@@ -13,3 +13,5 @@ public/data/ground.json
 .env.*
 tools/bake-people/.cache
 tools/audio-gen/.cache
+marketing/teaser/work
+marketing/teaser/*.mp4

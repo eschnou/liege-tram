@@ -75,6 +75,8 @@ export class CameraRig {
   readonly orbit: OrbitControls;
   /** Called when the view changes (label for a toast). */
   onChange: ((id: CameraId, label: string) => void) | null = null;
+  /** Scripted camera (deterministic capture, capture.ts): when set, it overrides the selected view's pose every frame. */
+  director: ((cam: PerspectiveCamera, pose: CameraPose, f: RigFrame) => void) | null = null;
 
   private model: TramModel | null;
   private readonly ground: GroundModel;
@@ -371,13 +373,14 @@ export class CameraRig {
         break;
       }
     }
+    if (this.director) this.director(cam, pose, f);
     cam.getWorldDirection(pose.forward);
     pose.forward.y = 0;
     if (pose.forward.lengthSq() < 1e-6) pose.forward.set(0, 0, -1);
     pose.forward.normalize();
     // depth planes (dynamic near, see harness DEPTH STRATEGY)
     const h = Math.max(0.3, cam.position.y - this.ground.heightAt(cam.position.x, cam.position.z));
-    const pl = planesFor(this.inside, h, this.drawDistance);
+    const pl = planesFor(pose.inside, h, this.drawDistance);
     const key = `${pl.near.toFixed(2)}/${pl.far}`;
     if (key !== this.lastPlanes) {
       this.lastPlanes = key;

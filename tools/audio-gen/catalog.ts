@@ -151,3 +151,23 @@ export function musicJob(): Job {
 export function allJobs(): Job[] {
   return [...announcementJobs(), ...sfxJobs(), ...bedJobs(), musicJob()];
 }
+
+// ───────── offline-only jobs (never post-processed into public/: not in allJobs / jobs.json) ─────────
+/** Teaser video cue (marketing/teaser): the raw master is read from the cache by marketing/teaser/edit.py. */
+export const TEASER_PROMPT =
+  'Modern cinematic trailer score for a realistic city tram-driving simulator, instrumental, 92 seconds, polished and confident. ' +
+  '0:00 to 0:12: quiet atmospheric opening, soft sustained synth pads, a few distant felt piano notes, airy shimmering textures, no drums. ' +
+  '0:12: a steady pulse enters, ticking muted synth arpeggio and a low heartbeat sub pulse at 100 BPM, string ostinato slowly building, light percussion. ' +
+  '0:45: a clear lift, full cinematic drums and big toms, wide soaring strings, warm brass swells, rising energy, hopeful and heroic. ' +
+  '1:12 to 1:24: peak at full intensity, then one huge final orchestral impact hit at 1:24 followed by a short reverberant tail fading out to silence by 1:32. ' +
+  'No vocals, no choir, no spoken words.';
+export function teaserMusicJob(): Job {
+  return {
+    id: 'teaser', kind: 'music', out: '', prompt: TEASER_PROMPT,
+    req: { path: '/v1/music', query: { output_format: 'mp3_44100_192' }, body: { prompt: TEASER_PROMPT, music_length_ms: 92000, model_id: MUSIC_MODEL, force_instrumental: true }, ext: 'mp3' },
+    post: { mode: 'music', bitrate: '192k', stereo: true }, model: MUSIC_MODEL, credits: null, note: 'teaser video cue (not shipped in the app)',
+  };
+}
+export function offlineJobs(): Job[] {
+  return [teaserMusicJob()];
+}

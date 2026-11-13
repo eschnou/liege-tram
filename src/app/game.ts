@@ -44,6 +44,7 @@ import { saveSettings, WEATHERS, type StoredSettings, type UrlOptions } from './
 import { createSoundscape } from './soundscape.ts';
 import { createPlaceHints } from './placeHints.ts';
 import { FrameProfiler } from './profiler.ts';
+import { createCapture } from './capture.ts';
 import { LumTrace } from './lumtrace.ts';
 
 type State = 'title' | 'running' | 'paused' | 'summary';
@@ -810,6 +811,8 @@ export async function createGame(deps: GameDeps) {
   let resBad = 0;
   let resGood = 0;
   const dynRes = new URLSearchParams(location.search).get('dynres') !== '0';
+  /** Fixed frame time while the deterministic capture (capture.ts) drives the frames; null = real time. */
+  let fixedDt: number | null = null;
 
   function gateLights(force?: boolean): void {
     let on: boolean;
@@ -909,7 +912,7 @@ export async function createGame(deps: GameDeps) {
   let lastWasUpgrade = false;
   /** Dynamic resolution: drop the render scale when frames are slow, raise it again slowly (with back-off). */
   function adaptResolution(dt: number, ms: number): void {
-    if (!dynRes || state !== 'running') return;
+    if (!dynRes || state !== 'running' || fixedDt !== null) return;
     resAcc += dt;
     if (ms > 24) resBad += dt;
     else if (ms < 17.5) resGood += dt;
@@ -964,7 +967,7 @@ export async function createGame(deps: GameDeps) {
     const now = performance.now();
     const realDt = (now - lastFrame) / 1000;
     lastFrame = now;
-    const dt = clamp(realDt, 0, 0.1);
+    const dt = fixedDt ?? clamp(realDt, 0, 0.1);
     frames++;
     const visualDt = state === 'paused' ? 0 : dt;
 
@@ -1008,7 +1011,7 @@ export async function createGame(deps: GameDeps) {
     }
     prof.lap(P.mirrors);
     // audio
-    if (audio) {
+    if (audio && fixedDt === null) {
       camera.getWorldDirection(fwdV);
       upV.set(0, 1, 0).applyQuaternion(camera.quaternion);
       const L = audioFrame.listener;
@@ -1409,6 +1412,21 @@ export async function createGame(deps: GameDeps) {
       };
     },
     timingsReady: timings,
+    /** Deterministic frame capture for the teaser (see capture.ts). */
+    capture: createCapture({
+      frame,
+      setFixedDt: (v) => (fixedDt = v),
+      startLoop: () => {
+        lastFrame = performance.now();
+        renderer.setAnimationLoop(frame);
+      },
+      stopLoop: () => renderer.setAnimationLoop(null),
+      renderer,
+      rig,
+      sim,
+      track,
+      ground,
+    }),
   };
   (globalThis as Record<string, unknown>).app = api;
 

@@ -56,8 +56,21 @@ export class OtherTrams {
     const sim = this.sim;
     this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.pv);
+    const live = sim.trams;
     for (let i = 0; i < this.trams.length; i++) {
       const a = this.trams[i];
+      // `sim.restart()` rebuilds every SimTram: follow the live object with the same id, never a stale one
+      // (a stale one would stay drawn, frozen where it stood before the restart).
+      if (!live.includes(a.t)) {
+        const id = a.t.id;
+        let found: SimTram | undefined;
+        for (let k = 0; k < live.length; k++) if (live[k].id === id && live[k].role === 'ai') found = live[k];
+        if (!found) {
+          a.model.root.visible = false;
+          continue;
+        }
+        a.t = found;
+      }
       const t = a.t;
       const st = t.tram.state;
       let vis = !t.hidden && st.modules.length > 0;

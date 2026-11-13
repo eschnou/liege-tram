@@ -2,7 +2,7 @@
 // then jobs.json is written for process.py. No retries; a quota/permission refusal stops the run.
 //   node --env-file=.env tools/audio-gen/generate.ts [--dry] [--kind=announcement|sfx|bed|music] [--only=id,id]
 import { join } from 'node:path';
-import { allJobs } from './catalog.ts';
+import { allJobs, offlineJobs } from './catalog.ts';
 import { CACHE, ensureRaw, RefusedError, reqHash, usage, writeJson } from './lib.ts';
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=') as [string, string | undefined]));
@@ -10,7 +10,8 @@ const dry = 'dry' in args;
 const kinds = args.kind?.split(',');
 const only = args.only?.split(',');
 const all = allJobs();
-const jobs = all.filter((j) => (!kinds || kinds.includes(j.kind)) && (!only || only.includes(j.id)));
+// offline-only jobs (teaser music) are generated on request (--only=<id>) and never written to jobs.json
+const jobs = [...all, ...offlineJobs().filter((j) => only?.includes(j.id))].filter((j) => (!kinds || kinds.includes(j.kind)) && (!only || only.includes(j.id)));
 
 const est = jobs.reduce((a, j) => a + (j.credits ?? 0), 0);
 console.log(`${jobs.length} jobs, estimated credits ${est}${jobs.some((j) => j.credits === null) ? ' (+ music, unmetered estimate)' : ''}`);
