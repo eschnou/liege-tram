@@ -1,5 +1,11 @@
 /* Landing page (src/landing). Dark, cinematic, restrained: near-black, warm white, one red accent (the T1 badge). */
-html:has(.lp), body:has(.lp) { height: auto; overflow: auto; overflow-x: hidden; }
+/* index.html locks the page for the simulator (overflow hidden, no overscroll). While the landing is shown the viewport
+   is the one and only scroller: body must not be a scroll container of its own, or `overscroll-behavior: none` on it
+   swallows the wheel instead of handing it to the page. */
+html:has(.lp) { height: auto; overflow-x: hidden; overflow-y: auto; overscroll-behavior: auto; scroll-behavior: smooth; }
+body:has(.lp) { height: auto; overflow: visible; overscroll-behavior: auto; }
+.lp section[id] { scroll-margin-top: 4.2rem; }
+.lp #top { scroll-margin-top: 0; }
 .lp {
   --ink: #f4f1ec;
   --dim: rgba(244, 241, 236, 0.68);
@@ -31,9 +37,15 @@ html:has(.lp), body:has(.lp) { height: auto; overflow: auto; overflow-x: hidden;
 
 /* nav */
 .lp-nav {
-  position: absolute; top: 0; left: 0; right: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
+  position: fixed; top: 0; left: 0; right: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between;
   padding: 1.1rem clamp(1rem, 3vw, 2.4rem); background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
+  border-bottom: 1px solid transparent; transition: background-color 0.25s ease, padding 0.25s ease, border-color 0.25s ease;
 }
+.lp-nav.is-scrolled {
+  padding-top: 0.7rem; padding-bottom: 0.7rem; background: rgba(8, 9, 11, 0.84); border-bottom-color: var(--line);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+}
+.lp-nav-links a.is-current { color: var(--ink); }
 .lp-nav-brand { text-decoration: none; font-size: 0.95rem; }
 .lp-nav-links { display: flex; align-items: center; gap: clamp(0.8rem, 2vw, 1.8rem); font-size: 0.92rem; font-weight: 550; }
 .lp-nav-links a { text-decoration: none; color: var(--dim); transition: color 0.2s; }
@@ -142,4 +154,5 @@ html:has(.lp), body:has(.lp) { height: auto; overflow: auto; overflow-x: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
   .lp-hero-img img, .lp-scroll { animation: none; }
+  html:has(.lp) { scroll-behavior: auto; }
 }

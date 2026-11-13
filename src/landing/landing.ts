@@ -181,6 +181,22 @@ export function renderLanding(root: HTMLElement, o: LandingOptions): void {
     step();
   };
 
+  // ── navigation: solid bar once the page has scrolled, current section highlighted ──
+  const nav = root.querySelector<HTMLElement>('.lp-nav')!;
+  const navLinks = [...root.querySelectorAll<HTMLAnchorElement>('.lp-nav-links a')];
+  const navTargets = navLinks.map((a) => root.querySelector<HTMLElement>(a.getAttribute('href')!));
+  const onScroll = () => {
+    nav.classList.toggle('is-scrolled', scrollY > 24);
+    let current = -1;
+    for (let i = 0; i < navTargets.length; i++) {
+      const t = navTargets[i];
+      if (t && t.getBoundingClientRect().top <= innerHeight * 0.4) current = i;
+    }
+    for (let i = 0; i < navLinks.length; i++) navLinks[i].classList.toggle('is-current', i === current);
+  };
+  addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
   // ── start ──
   let started = false;
   const start = async () => {
@@ -190,7 +206,9 @@ export function renderLanding(root: HTMLElement, o: LandingOptions): void {
     root.classList.add('is-starting');
     try {
       await o.onStart();
+      removeEventListener('scroll', onScroll);
       root.remove();
+      scrollTo(0, 0);
     } catch (e) {
       console.error('[landing] simulator failed to load', e);
       started = false;
