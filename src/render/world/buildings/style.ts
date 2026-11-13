@@ -15,7 +15,7 @@
  *  - contemporary  white boards / render, irregular square windows (Guillemins quarter).
  *  - church, institutional (schools, public buildings), industrial (sheds, garages), house (suburban).
  */
-import type { BuildingData } from '../../../world/schema.ts';
+import type { BuildingData, FacadeMaterial, FacadeSurvey } from '../../../world/schema.ts';
 import { MAT } from './mesh.ts';
 
 export type Family = 'terrace' | 'bourgeois' | 'interwar' | 'slab' | 'modern' | 'office' | 'contemporary' | 'church' | 'institutional' | 'industrial' | 'house' | 'shed';
@@ -58,6 +58,8 @@ export interface Style {
   age: number; // 0..1 overall soot / grime
   office: boolean;
   overhang: number;
+  /** Exact number of storeys above the ground floor when it was observed (otherwise as many as fit). */
+  floors?: number;
 }
 
 // ───────────────────────── palettes (sRGB) ─────────────────────────
@@ -200,6 +202,8 @@ export function classify(inp: ClassifyInput): Style {
     if (year >= 1930 && year < 1945 && family !== 'church' && family !== 'institutional' && family !== 'industrial') family = height > 24 ? 'slab' : 'interwar';
     if (year >= 1990 && (family === 'terrace' || family === 'bourgeois')) family = 'contemporary';
   }
+  // a surveyed street front knows better than any guess
+  if (b.facade?.family) family = b.facade.family;
 
   const s: Style = {
     family,
@@ -615,5 +619,84 @@ export function classify(inp: ClassifyInput): Style {
   if (height < s.groundH + 1.5) {
     s.groundH = Math.max(2.4, Math.min(s.groundH, height - 0.6));
   }
+  if (b.facade) applySurvey(s, b.facade, height);
   return s;
+}
+
+const SURVEY_MAT: Record<FacadeMaterial, number> = {
+  brick: MAT.BRICK, bluestone: MAT.STONE, limestone: MAT.LIME, render: MAT.RENDER, concrete: MAT.CONCRETE, glass: MAT.CURTAIN, metal: MAT.CLAD, boards: MAT.BOARD,
+};
+
+/** '#rrggbb' → sRGB 0..1, null when malformed. */
+export function surveyColour(c?: string): number[] | null {
+  return c && /^#[0-9a-fA-F]{6}$/.test(c) ? hex(parseInt(c.slice(1), 16)) : null;
+}
+
+function nearestFrame(c: number[]): number {
+  let best = 0, bd = Infinity;
+  FRAMES.forEach((f, i) => {
+    const d = (f[0] - c[0]) ** 2 + (f[1] - c[1]) ** 2 + (f[2] - c[2]) ** 2;
+    if (d < bd) (bd = d), (best = i);
+  });
+  return best;
+}
+
+const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
+
+/**
+ * Observed street front over the family defaults: materials and colours as seen, and a storey / bay grid that
+ * divides the measured wall (LiDAR height, footprint length) into the observed numbers of floors and bays.
+ */
+export function applySurvey(s: Style, f: FacadeSurvey, height: number): void {
+  const wall = surveyColour(f.wall?.colour);
+  if (f.wall) {
+    s.wallMat = SURVEY_MAT[f.wall.material] ?? s.wallMat;
+    if (wall) s.wall = wall;
+    if (f.wall.material === 'glass') s.win = 2;
+  }
+  const trim = surveyColour(f.trim?.colour);
+  if (f.trim) {
+    s.trimMat = SURVEY_MAT[f.trim.material] ?? s.trimMat;
+    if (trim) s.trim = trim;
+  }
+  const plinth = surveyColour(f.plinth);
+  if (plinth) s.plinth = plinth;
+  const frame = surveyColour(f.frame);
+  if (frame) {
+    s.frameIdx = nearestFrame(frame);
+    s.frame = FRAMES[s.frameIdx];
+  }
+  if (f.cornice) {
+    s.cornice = f.cornice.kind;
+    s.corniceCol = surveyColour(f.cornice.colour) ?? (f.cornice.kind === 'wood' ? FRAMES[0] : s.trim);
+  }
+  if (f.bands !== undefined) s.bands = f.bands;
+  if (f.balcony) s.balcony = f.balcony;
+  if (f.bow !== undefined) s.bow = f.bow;
+  if (f.dormers !== undefined) s.dormers = f.dormers && s.roofMat !== MAT.BITUMEN;
+  if (f.window) {
+    s.win = f.window.kind === 'ribbon' ? 1 : f.window.kind === 'curtain' ? 2 : 0;
+    if (f.window.lintel) s.lintel = f.window.lintel;
+    if (f.window.surround !== undefined) s.surround = f.window.surround;
+  }
+  if (f.ground) s.shopGround = f.ground.some((g) => g.type === 'shop');
+
+  // storey grid
+  if (f.groundRatio) s.groundH = clamp(f.groundRatio * height, 2.5, 7.5);
+  if (f.upperFloors !== undefined) {
+    const n = Math.max(0, Math.round(f.upperFloors));
+    s.floors = n;
+    if (n === 0) s.groundH = Math.max(2.4, height - 0.3);
+    else {
+      if ((height - s.groundH - 0.3) / n < 2.4) s.groundH = Math.max(2.5, height - 0.3 - n * 2.6);
+      s.storeyH = Math.max(1.9, (height - s.groundH - 0.3) / n);
+    }
+  }
+  if (f.bays && f.len > 0) s.bayW = clamp(f.len / Math.max(1, Math.round(f.bays)), 0.9, 14);
+  if (f.window?.w) s.winW = clamp(f.window.w, 0.2, 0.96) * s.bayW;
+  else s.winW = Math.min(s.winW, s.bayW * 0.9);
+  if (f.window?.h) s.winH = clamp(f.window.h * s.storeyH, 0.6, s.storeyH - 0.4);
+  else s.winH = Math.min(s.winH, s.storeyH - 0.8);
+  s.sillH = Math.max(0.08, Math.min(s.sillH, s.storeyH - s.winH - 0.3));
+  if (height < s.groundH + 1.5 && f.upperFloors !== 0) s.groundH = Math.max(2.4, Math.min(s.groundH, height - 0.6));
 }

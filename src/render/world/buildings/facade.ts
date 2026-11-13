@@ -12,7 +12,8 @@ import type { Edge, Prepared } from './prep.ts';
 import { evalH } from './roof.ts';
 import { wallFrame, wallGrid, wallTop, type WallGrid } from './shell.ts';
 import type { SignAtlas } from './signs.ts';
-import { FRAMES, rng, type Style } from './style.ts';
+import type { GroundItem } from '../../../world/schema.ts';
+import { FRAMES, rng, surveyColour, type Style } from './style.ts';
 
 export interface FacadeContext {
   atlas: SignAtlas;
@@ -26,9 +27,18 @@ interface Opening {
   u1: number;
   y0: number;
   y1: number;
-  kind: 'win' | 'french' | 'door' | 'shop' | 'lobby';
+  kind: 'win' | 'french' | 'door' | 'shop' | 'lobby' | 'garage';
   bay: number;
   floor: number;
+  /** Leaf colour of a surveyed door / garage. */
+  col?: number[];
+  /** Surveyed shop unit. */
+  unit?: ShopUnit;
+}
+
+interface ShopUnit {
+  look: ShopLook;
+  name?: string;
 }
 
 const hexc = (h: number): number[] => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
@@ -66,6 +76,16 @@ function shopLook(use: string | undefined, r: () => number): ShopLook {
     return { bg: inv ? pickc(light) : pickc([0x111111, 0x2e2e33, 0x3a2a1e]), text: inv ? hexc(0x111111) : pickc(light), awning: r() < 0.2 ? hexc(0x222222) : null, stripes: false, kind: /clothes|shoes|boutique|bag/.test(u) ? 5 : 2, blade: 'none', lit: r() < 0.7 };
   }
   return { bg: pickc([...dark, ...light, 0x7a1f1f, 0x0f5a2e]), text: pickc([0xffffff, 0xf2c200, 0x111111]), awning: r() < 0.25 ? pickc([0x2a3550, 0x7a1f1f, 0x1f3a2c]) : null, stripes: r() < 0.3, kind: 2, blade: 'none', lit: r() < 0.6 };
+}
+
+/** A shop as it was seen: trade drives the interior and the defaults, observed colours replace the random ones. */
+function surveyedShop(it: GroundItem, r: () => number): ShopUnit {
+  const look = shopLook(it.trade ? `shop=${it.trade}` : undefined, r);
+  look.bg = surveyColour(it.fascia) ?? look.bg;
+  look.text = surveyColour(it.text) ?? look.text;
+  look.awning = surveyColour(it.awning);
+  if (!look.awning) look.stripes = false;
+  return { look, name: it.name };
 }
 
 export function emitFacades(m: Mesher, p: Prepared, fc: FacadeContext): void {
@@ -123,13 +143,53 @@ function emitFront(m: Mesher, p: Prepared, e: Edge, ei: number, g: WallGrid, fc:
 
   // ── layout
   const openings: Opening[] = [];
-  const shop = (g.flags & FL.SHOPGF) !== 0 && L > 2.6;
+  let shop = (g.flags & FL.SHOPGF) !== 0 && L > 2.6;
   const groundH = Math.min(s.groundH, H - 1.2);
+  // surveyed ground floor of this very wall (same edge, same length), else the generic layouts below
+  const sv = p.b.facade;
+  const items = sv?.ground?.length && sv.edge === ei && Math.abs(sv.len - L) < 1.5 ? sv.ground : null;
   let glazTop = ground + 2.6;
   let fasciaTop = yFloor + groundH - 0.12;
   const pier = L > 4 ? 0.35 + r() * 0.25 : 0.2;
-  const lobby = !shop && (fam === 'slab' || fam === 'office') && L > 4;
-  if (shop || lobby) {
+  const lobby = !items && !shop && (fam === 'slab' || fam === 'office') && L > 4;
+  if (items) {
+    shop = items.some((it) => it.type === 'shop');
+    if (shop) {
+      glazTop = Math.max(ground + 2.3, Math.min(yFloor + groundH - 0.85, ground + 3.6));
+      fasciaTop = Math.max(glazTop + 0.45, Math.min(fasciaTop, glazTop + 0.95));
+    }
+    let tot = 0;
+    for (const it of items) tot += Math.max(0.05, it.w);
+    let acc = 0, unit = 0;
+    for (const it of items) {
+      const a = (acc / tot) * L;
+      acc += Math.max(0.05, it.w);
+      const b = (acc / tot) * L;
+      const c = (a + b) / 2, wd = b - a;
+      const gd = groundAt(c);
+      const headMax = yFloor + groundH - 0.35;
+      if (it.type === 'shop') {
+        if (wd > 1.2) openings.push({ u0: Math.max(a + 0.18, 0.2), u1: Math.min(b - 0.18, L - 0.2), y0: ground, y1: glazTop, kind: 'shop', bay: unit++, floor: -1, unit: surveyedShop(it, r) });
+      } else if (it.type === 'door') {
+        const dw = Math.min(1.25, wd - 0.25);
+        const dh = Math.min(2.6, headMax - gd);
+        if (dw > 0.7 && dh > 1.9) openings.push({ u0: c - dw / 2, u1: c + dw / 2, y0: gd, y1: gd + dh, kind: 'door', bay: 0, floor: -1, col: surveyColour(it.colour) ?? undefined });
+      } else if (it.type === 'garage') {
+        const gw = Math.min(3.4, wd - 0.3);
+        const gh = Math.min(3.0, headMax - gd);
+        if (gw > 1.6 && gh > 1.9) openings.push({ u0: c - gw / 2, u1: c + gw / 2, y0: gd + 0.02, y1: gd + gh, kind: 'garage', bay: 0, floor: -1, col: surveyColour(it.colour) ?? undefined });
+      } else if (it.type === 'window') {
+        const n = Math.max(1, Math.round(wd / bayW));
+        const gs = Math.max(0.9, groundH - s.winH - 0.45);
+        for (let k = 0; k < n; k++) {
+          const cc = a + ((k + 0.5) * wd) / n;
+          const w = Math.min(s.winW, wd / n - 0.35);
+          const yb = yFloor + gs, yt = Math.min(yb + s.winH, headMax + 0.05);
+          if (w > 0.4 && yt - yb > 0.8 && yb > groundAt(cc) + 0.4) openings.push({ u0: cc - w / 2, u1: cc + w / 2, y0: yb, y1: yt, kind: 'win', bay: k, floor: -1 });
+        }
+      }
+    }
+  } else if (shop || lobby) {
     glazTop = Math.min(yFloor + groundH - (shop ? 0.85 : 0.35), ground + 3.6);
     glazTop = Math.max(glazTop, ground + 2.3);
     fasciaTop = Math.max(glazTop + 0.45, Math.min(fasciaTop, glazTop + 0.95));
@@ -256,7 +316,7 @@ function emitFront(m: Mesher, p: Prepared, e: Edge, ei: number, g: WallGrid, fc:
   const rdBase = fam === 'bourgeois' ? 0.24 : fam === 'terrace' || fam === 'institutional' ? 0.2 : fam === 'contemporary' ? 0.25 : 0.14;
   for (const o of ops) {
     const shopLike = o.kind === 'shop' || o.kind === 'lobby';
-    const rd = shopLike ? 0.18 : o.kind === 'door' ? rdBase + 0.08 : rdBase;
+    const rd = shopLike ? 0.18 : o.kind === 'door' || o.kind === 'garage' ? rdBase + 0.08 : rdBase;
     // reveals
     if (s.surround || fam === 'bourgeois') penTrim();
     else penWall();
@@ -287,7 +347,7 @@ function emitFront(m: Mesher, p: Prepared, e: Edge, ei: number, g: WallGrid, fc:
     } else if (o.kind === 'door') {
       // door leaf, transom
       const dh = Math.min(h, 2.25);
-      penPaint(s.door, 0.5);
+      penPaint(o.col ?? s.door, 0.5);
       m.fquad(f, o.u0, o.u1, o.y0, o.y0 + dh, -rd);
       if (!lite) {
         const pw = (w - 0.3) / 2;
@@ -308,6 +368,13 @@ function emitFront(m: Mesher, p: Prepared, e: Edge, ei: number, g: WallGrid, fc:
       const gd = o.y0;
       m.fbox(f, o.u0 - 0.12, o.u1 + 0.12, bottom, gd, -rd, 0.32, 1 | 2 | 8 | 16);
       if (!lite) lintel(m, f, o, s, penTrim, r);
+    } else if (o.kind === 'garage') {
+      // sectional / carriage door: one leaf with horizontal ribs, stone threshold
+      penPaint(o.col ?? s.door, 0.55);
+      m.fquad(f, o.u0, o.u1, o.y0, o.y1, -rd);
+      if (!lite) for (let y = o.y0 + 0.5; y < o.y1 - 0.15; y += 0.5) m.fbox(f, o.u0 + 0.03, o.u1 - 0.03, y - 0.02, y + 0.02, -rd, -rd + 0.025, 1 | 2 | 4);
+      penPlinth();
+      m.fbox(f, o.u0, o.u1, bottom, o.y0, -rd, 0.02, 1 | 2);
     } else {
       shopfront(m, f, o, rd, p, fc, r, o.kind === 'lobby', fasciaTop, penPaint, penMetal, ground);
     }
@@ -493,7 +560,7 @@ function hband(m: Mesher, f: WallFrame, ops: Opening[], u0: number, u1: number, 
   const cuts: number[][] = [];
   for (const o of ops) {
     if (o.y0 < y1 - 0.01 && o.y1 > y0 + 0.01) {
-      if (onlyTall && !(o.kind === 'door' || o.kind === 'shop' || o.kind === 'lobby')) continue;
+      if (onlyTall && !(o.kind === 'door' || o.kind === 'shop' || o.kind === 'lobby' || o.kind === 'garage')) continue;
       cuts.push([o.u0 - (o.kind === 'door' ? 0.12 : 0), o.u1 + (o.kind === 'door' ? 0.12 : 0)]);
     }
   }
@@ -541,7 +608,7 @@ function shopfront(
   const named = o.bay === 0;
   const look = lobby
     ? { bg: [0.2, 0.2, 0.2], text: [1, 1, 1], awning: null, stripes: false, kind: 4, blade: 'none' as const, lit: false }
-    : shopLook(named ? p.b.groundUse : r() < 0.2 ? 'shop=vacant' : undefined, r);
+    : o.unit ? o.unit.look : shopLook(named ? p.b.groundUse : r() < 0.2 ? 'shop=vacant' : undefined, r);
   const w = o.u1 - o.u0;
   const F = 1 | 2 | 4 | 8 | 16;
   const d = -rd;
@@ -604,7 +671,7 @@ function shopfront(
     if (!fc.lite) {
       m.fbox(f, o.u0 - 0.16, o.u1 + 0.16, fy1, fy1 + 0.07, 0, 0.16, F);
     }
-    const name = look.kind === 3 ? 'À LOUER' : named ? p.b.shopName : undefined;
+    const name = o.unit ? o.unit.name : look.kind === 3 ? 'À LOUER' : named ? p.b.shopName : undefined;
     const slot = name ? fc.atlas.get(name) : null;
     if (slot) {
       const fh = fy1 - fy0;

@@ -57,7 +57,13 @@ const factory: WorldPartFactory = async (build: WorldBuildContext): Promise<Worl
   const T1 = performance.now();
 
   // ───── shared resources
-  const atlas = createSignAtlas(preps.filter((p) => p.detailed && p.b.shopName).map((p) => p.b.shopName!), quest ? 2 : 4);
+  const signNames: string[] = [];
+  for (const p of preps) {
+    if (!p.detailed) continue;
+    if (p.b.shopName) signNames.push(p.b.shopName);
+    for (const g of p.b.facade?.ground ?? []) if (g.name) signNames.push(g.name);
+  }
+  const atlas = createSignAtlas(signNames, quest ? 2 : 4);
   const tileTex = createTileStateTexture();
   const shellMat = createBuildingMaterial(sky, { shell: true, cheap: quest, tileState: tileTex, signAtlas: atlas.texture });
   const detailMat = createBuildingMaterial(sky, { shell: false, cheap: quest, tileState: tileTex, signAtlas: atlas.texture });

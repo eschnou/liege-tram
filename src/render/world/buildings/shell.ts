@@ -42,7 +42,8 @@ export function wallGrid(p: Prepared, e: Edge, edgeIndex: number): WallGrid {
     if (s.groundH + (k - 1) * s.storeyH + s.sillH + s.winH <= H - 0.25) floors = k;
     else break;
   }
-  if (s.family === 'church' || s.family === 'industrial') floors = 1;
+  if (s.floors !== undefined) floors = Math.min(floors, s.floors);
+  else if (s.family === 'church' || s.family === 'industrial') floors = 1;
   let flags = 0;
   if (winKind !== 3) flags |= FL.WINDOWS;
   if (s.shopGround && e.kind === EDGE.FRONT && L > 2.5) flags |= FL.SHOPGF;

@@ -34,6 +34,7 @@ import type { WorldBuildContext, WorldFrame } from '../render/world/types.ts';
 import { createHud, createMenu, type Hud, type HudLayout, type HudSchedule, type HudView, type Menu, type MenuSettings } from '../ui/index.ts';
 import { WEATHER_FR } from '../ui/format.ts';
 import { createGroundSampler, type GroundModel } from '../world/ground.ts';
+import { applyFacades, loadFacades } from '../world/facades.ts';
 import { loadSurface, type SurfaceMap } from '../world/surface.ts';
 import type { WorldData } from '../world/schema.ts';
 import { CameraRig, CAMERAS, type CameraId } from './cameras.ts';
@@ -172,6 +173,7 @@ export async function createGame(deps: GameDeps) {
   let t = performance.now();
   const jsonBuf = await fetchWithProgress('/data/world.json', (f, b) => loading.stage('data', f * 0.5, `world.json · ${(b / 1e6).toFixed(1)} Mo`));
   const data = JSON.parse(new TextDecoder().decode(jsonBuf)) as WorldData;
+  applyFacades(data, await loadFacades('/data/'));
   const terrainBuf = await fetchWithProgress(`/data/${data.terrain.file}`, (f) => loading.stage('data', 0.5 + f * 0.1, 'relief'));
   const need = data.terrain.cols * data.terrain.rows;
   if (terrainBuf.byteLength < need * 4) throw new Error(`terrain: ${terrainBuf.byteLength / 4} échantillons, ${need} attendus`);

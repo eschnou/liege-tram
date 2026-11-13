@@ -33,6 +33,7 @@ artifacts in `dist/`); any static host works the same way.
 | `npm run data` | open data → `public/data/world.json`, `terrain.bin`, `line.json` | network (Overpass, Walloon geoservices) |
 | `npm run bake` | ground surface partition → `public/data/ground.bin`, `ground.json`, `surface.bin` | CPU, a few minutes |
 | `node tools/bake-people/bake.ts` | pedestrian avatars → `public/assets/life/people` | see `public/assets/life/SOURCES.md` |
+| `node tools/facade-survey/calibrate.ts`, then `rectify.ts`, a reading pass following `prompt.md`, then `finalize.ts` | street fronts described from street photos → `public/data/facades.json` (prototype, 21 buildings) | network (Panoramax), a vision model for the reading |
 | `node --env-file=.env tools/audio-gen/generate.ts` | voices, sound effects, music → `public/assets/audio` | `ELEVENLABS_API_KEY` in a local `.env` (git-ignored) |
 
 Architecture and module ownership: `docs/ARCHITECTURE.md`. Facts about the vehicle and the line, with sources:
@@ -42,6 +43,8 @@ Architecture and module ownership: `docs/ARCHITECTURE.md`. Facts about the vehic
 
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL).
 - Terrain (LiDAR) and orthophotos © Service public de Wallonie.
+- Street fronts in `public/data/facades.json` described from [Panoramax](https://panoramax.xyz) photos (CC BY-SA 4.0) by
+  Eebie and Mizuna; the photos themselves are not redistributed.
 - Pedestrian avatars: [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT) —
   `public/assets/life/SOURCES.md`.
 - Voices, sound effects and music generated with ElevenLabs — `public/assets/audio/manifest.json`.

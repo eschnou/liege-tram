@@ -97,6 +97,75 @@ export interface BuildingData {
   landmarkId?: string;
   /** Distance from the nearest track centreline, metres (LOD / detail budget). */
   trackDist: number;
+  /** Observed street front (merged at load from `facades.json`, see src/world/facades.ts). */
+  facade?: FacadeSurvey;
+}
+
+export type FacadeFamily = 'terrace' | 'bourgeois' | 'interwar' | 'slab' | 'modern' | 'office' | 'contemporary' | 'institutional' | 'industrial' | 'house';
+export type FacadeMaterial = 'brick' | 'bluestone' | 'limestone' | 'render' | 'concrete' | 'glass' | 'metal' | 'boards';
+
+/** One element of a ground floor, left to right as seen from the street. */
+export interface GroundItem {
+  type: 'shop' | 'door' | 'garage' | 'window' | 'wall';
+  /** Relative width (any unit; the items share the wall length in proportion). */
+  w: number;
+  /** Shops: what the fascia says (omit when unreadable or absent), trade, colours. */
+  name?: string;
+  /** OSM-like trade: restaurant, cafe, bar, bakery, pharmacy, clothes, hairdresser, bank, estate_agent, supermarket, vacant, ... */
+  trade?: string;
+  /** '#rrggbb' fascia background and lettering. */
+  fascia?: string;
+  text?: string;
+  /** '#rrggbb' awning cloth, absent = no awning. */
+  awning?: string;
+  /** Doors and garages: '#rrggbb' leaf colour. */
+  colour?: string;
+}
+
+/**
+ * What a street photo shows of one street front (tools/facade-survey). Every field is optional: the façade grammar
+ * keeps its own guess for what is missing. Colours are '#rrggbb' material colours in neutral daylight.
+ */
+export interface FacadeSurvey {
+  /** Footprint edge that was surveyed, and its length in metres (bays and ground items refer to this wall). */
+  edge: number;
+  len: number;
+  family?: FacadeFamily;
+  /** Full storeys above the ground floor, below the eaves (attic / dormer levels excluded). */
+  upperFloors?: number;
+  /** Ground-floor height as a fraction of the wall height (street to eaves). */
+  groundRatio?: number;
+  /** Window bays of the upper floors. */
+  bays?: number;
+  wall?: { material: FacadeMaterial; colour: string };
+  /** Sills, lintels, bands, surrounds. */
+  trim?: { material: FacadeMaterial; colour: string };
+  plinth?: string;
+  /** Window joinery and front door. */
+  frame?: string;
+  window?: {
+    kind: 'punched' | 'ribbon' | 'curtain';
+    /** Window width / bay width and window height / storey height. */
+    w?: number;
+    h?: number;
+    lintel?: 'flat' | 'keystone' | 'segmental' | 'none';
+    surround?: boolean;
+  };
+  bands?: boolean;
+  cornice?: { kind: 'wood' | 'stone' | 'slab' | 'none'; colour?: string };
+  balcony?: 'none' | 'piano' | 'balconnets' | 'ribbon' | 'loggia';
+  bow?: boolean;
+  dormers?: boolean;
+  ground?: GroundItem[];
+  /** Where it was seen: photo id on the imagery service and capture date. */
+  src?: { pano: string; date: string };
+}
+
+/** `public/data/facades.json`. */
+export interface FacadeSurveyFile {
+  version: 1;
+  attribution: string;
+  buildings: Record<string, FacadeSurvey>;
 }
 
 export interface RoadData {

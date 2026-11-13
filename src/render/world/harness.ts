@@ -23,6 +23,7 @@
  *   ?massing=1          add the plain context part (buildings, ground, track/road lines); automatic when no part exists
  *   ?tram=0             hide the tram models      ?ai=0   hide the AI trams       ?fov=<deg>
  *   ?life=0             no city life (road traffic, pedestrians: `createCityLife`, budgets scaled by quality.density)
+ *   ?facades=0          ignore the surveyed street fronts (public/data/facades.json): the purely procedural city
  * AI trams are drawn by the 'life' part when it is built (cheap models otherwise drawn here as before).
  *   ?depth=standard|reversed   depth-buffer strategy (default standard, see below)   ?depthtest=1  run the layering test
  * `window.world` exposes the same as functions plus `whenReady()`, `stats()` and the live objects; screenshots:
@@ -170,7 +171,7 @@ export async function createWorldSandbox(opts: WorldSandboxOptions = {}): Promis
   });
 
   // ───────────── data, tracks, ground, environment, simulation ─────────────
-  const [{ world: data, terrain }, surface] = await Promise.all([loadWorld('/data/'), loadSurface('/data/')]);
+  const [{ world: data, terrain }, surface] = await Promise.all([loadWorld('/data/', { facades: params.get('facades') !== '0' }), loadSurface('/data/')]);
   const envBus = new EventBus();
   const env = new Environment({
     bus: envBus,

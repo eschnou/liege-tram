@@ -1,4 +1,5 @@
 /** Fetches the world data written by tools/pipeline (world.json + terrain.bin). No three.js, browser or Node 18+. */
+import { applyFacades, loadFacades } from './facades.ts';
 import type { WorldData } from './schema.ts';
 
 export interface LoadedWorld {
@@ -7,11 +8,13 @@ export interface LoadedWorld {
   terrain: Float32Array;
 }
 
-export async function loadWorld(baseUrl = '/data/'): Promise<LoadedWorld> {
+/** `facades: false` skips the surveyed street fronts (to compare with the purely procedural city). */
+export async function loadWorld(baseUrl = '/data/', opts: { facades?: boolean } = {}): Promise<LoadedWorld> {
   const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   const jr = await fetch(`${base}world.json`);
   if (!jr.ok) throw new Error(`loadWorld: ${base}world.json -> HTTP ${jr.status}`);
   const world = (await jr.json()) as WorldData;
+  if (opts.facades !== false) applyFacades(world, await loadFacades(base));
   const tr = await fetch(`${base}${world.terrain.file}`);
   if (!tr.ok) throw new Error(`loadWorld: ${base}${world.terrain.file} -> HTTP ${tr.status}`);
   const buf = await tr.arrayBuffer();
