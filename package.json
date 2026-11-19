@@ -2,6 +2,17 @@
   "name": "liege-tram",
   "private": true,
   "version": "0.1.0",
+  "description": "Browser simulator of the Liège tram, line T1",
+  "license": "MIT",
+  "author": "Transcode SRL <hello@transcode.be>",
+  "homepage": "https://github.com/eschnou/liege-tram#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eschnou/liege-tram.git"
+  },
+  "bugs": {
+    "url": "https://github.com/eschnou/liege-tram/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite --port 5173 --strictPort",

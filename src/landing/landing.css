@@ -132,6 +132,9 @@ body:has(.lp) { height: auto; overflow: visible; overscroll-behavior: auto; }
 .lp-foot { padding: 2.6rem 0 3rem; border-top: 1px solid var(--line); color: var(--faint); font-size: 0.84rem; }
 .lp-foot .brand-wordmark { font-size: 1rem; opacity: 0.85; margin-bottom: 1rem; }
 .lp-foot p { margin: 0.3rem 0 0; max-width: 60rem; }
+.lp-foot a { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 0.2em; transition: color 0.15s ease; }
+.lp-foot a:hover, .lp-foot a:focus-visible { color: var(--ink); }
+.lp-foot .lp-links { display: flex; flex-wrap: wrap; gap: 0.4rem 1.6rem; margin: 1rem 0; color: var(--dim); }
 .lp-credits { font-size: 0.78rem; }
 
 /* starting: dim the page, the simulator's loading screen takes over */

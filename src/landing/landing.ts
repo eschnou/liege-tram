@@ -10,6 +10,8 @@ export interface LandingOptions {
 }
 
 const MUSIC_URL = '/assets/audio/music/landing.mp3';
+const REPO_URL = 'https://github.com/eschnou/liege-tram';
+const DISCORD_URL = 'https://discord.com/invite/3XPsmCRNE2';
 
 const pic = (name: string, alt: string, cls = '', eager = false) => `<picture class="${cls}">
   <source type="image/webp" srcset="/landing/${name}-960.webp 960w, /landing/${name}-1920.webp 1920w" sizes="100vw">
@@ -139,8 +141,14 @@ export function renderLanding(root: HTMLElement, o: LandingOptions): void {
   <footer class="lp-foot">
     <div class="lp-wrap">
       ${wordmarkHTML({ size: 'sm', subtitle: false })}
-      <p>Projet indépendant de passionnés, non officiel — sans lien avec le TEC, la Ville de Liège ni CAF.</p>
-      <p class="lp-credits">Données cartographiques © contributeurs OpenStreetMap (ODbL) · Relief LiDAR et orthophotos © Service public de Wallonie · Photographies de référence : Wikimedia Commons (licences libres, voir les sources du projet).</p>
+      <p>Projet indépendant et non officiel, sans lien avec l’OTW / TEC, Tram’Ardent, CAF, la SNCB ni la Ville de Liège. Les noms, logos et livrées appartiennent à leurs propriétaires et ne sont montrés que pour représenter la ligne réelle.</p>
+      <p class="lp-links">
+        <a href="${REPO_URL}" target="_blank" rel="noopener">Code source (licence MIT)</a>
+        <a href="${REPO_URL}/issues" target="_blank" rel="noopener">Signaler un problème</a>
+        <a href="${DISCORD_URL}" target="_blank" rel="noopener">Communauté Discord</a>
+      </p>
+      <p>© 2026 Transcode SRL · <a href="mailto:hello@transcode.be">hello@transcode.be</a></p>
+      <p class="lp-credits">Données cartographiques © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">les contributeurs d’OpenStreetMap</a> (ODbL) · Relief LiDAR et orthophotos : Service public de Wallonie (CC BY 4.0, modifiés) · Façades décrites d’après des photos <a href="https://panoramax.xyz" target="_blank" rel="noopener">Panoramax</a> de Mizuna et Eebie (CC BY-SA 4.0) · Personnages : Microsoft Rocketbox (MIT) · Voix, sons et musique générés avec ElevenLabs · <a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener">Toutes les licences</a></p>
     </div>
   </footer>
   <div class="lp-curtain"><span>Chargement du simulateur…</span></div>`;
